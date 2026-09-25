@@ -50,9 +50,9 @@ public class OmniposeRunner extends AbstractShmApposeRunner
 	private OmniposeRunner( final String envName, final ApposeTaskListener listener )
 	{
 		super( new PixiApposeTaskRunner(
-				OmniposeRunner.class.getResource( "/pixi.toml" ),
-				OmniposeRunner.class.getResource( "/omnipose_utils.py" ),
-				OmniposeRunner.class.getResource( "/omnipose.py" ),
+				OmniposeRunner.class.getResource( "pixi.toml" ),
+				OmniposeRunner.class.getResource( "omnipose_utils.py" ),
+				OmniposeRunner.class.getResource( "omnipose.py" ),
 				envName,
 				listener ) );
 	}

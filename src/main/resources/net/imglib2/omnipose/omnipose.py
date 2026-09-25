@@ -1,10 +1,3 @@
-import time
-from typing import TYPE_CHECKING
-
-import numpy as np
-
-from omnipose import io, models
-
 ###############################################################################
 # AUXILIARY FUNCTIONS
 ###############################################################################
