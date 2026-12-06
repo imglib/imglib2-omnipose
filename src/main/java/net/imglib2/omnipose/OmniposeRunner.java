@@ -67,6 +67,12 @@ public class OmniposeRunner implements AutoCloseable
 
 	private ShmImg< ? > inputImg;
 
+	/**
+	 * Whether {@link #inputImg} was allocated by this runner and must be
+	 * closed with it. If false, the image was borrowed from the caller.
+	 */
+	private boolean inputOwned = false;
+
 	private AxisInfo axisInfo;
 
 	private Dimensions labelDimensions;
@@ -147,7 +153,19 @@ public class OmniposeRunner implements AutoCloseable
 		this.labelDimensions = outputLabelDimensions( input, axisInfo );
 		this.labelType = outputType.copy();
 
-		inputImg = ensureShm( inputImg, input );
+		if ( input instanceof ShmImg< ? > )
+		{
+			// Already a shared-memory image: pass it as is, without copying.
+			if ( inputOwned && inputImg != input )
+				inputImg.close();
+			inputImg = ( ShmImg< ? > ) input;
+			inputOwned = false;
+		}
+		else
+		{
+			inputImg = ensureShm( inputImg, input );
+			inputOwned = true;
+		}
 		processed = false;
 	}
 
@@ -282,13 +300,19 @@ public class OmniposeRunner implements AutoCloseable
 	/**
 	 * Returns an {@link OmniposeOutput} with the labels and, if computed, the
 	 * flows.
+	 * <p>
+	 * The returned images wrap the managed shared-memory arrays returned by
+	 * the Python task: no pixel data is copied. They remain valid as long as
+	 * they are referenced, and the pixel type of the labels is the one
+	 * specified in {@link #setInput(RandomAccessibleInterval, AxisInfo,
+	 * IntegerType)}.
 	 */
 	public < R extends IntegerType< R > & NativeType< R > > OmniposeOutput< R > getOutput()
 	{
-		final Img< R > outputLabels = getOutputLabels();
-		final Img< UnsignedByteType > outputFlows = hasOutput( FLOWS )
-				? getOutputFlows()
-				: null;
+		requireProcessed();
+		final RandomAccessibleInterval< R > outputLabels = zeroCopy( LABELS );
+		final RandomAccessibleInterval< UnsignedByteType > outputFlows =
+				hasOutput( FLOWS ) ? zeroCopy( FLOWS ) : null;
 
 		final AxisInfo axesLabels = axisInfo.removeChannelDim();
 		final AxisInfo axesFlows = outputFlows == null
@@ -300,6 +324,12 @@ public class OmniposeRunner implements AutoCloseable
 				axesLabels,
 				outputFlows,
 				axesFlows );
+	}
+
+	@SuppressWarnings( "unchecked" )
+	private < R extends NativeType< R > > RandomAccessibleInterval< R > zeroCopy( final String name )
+	{
+		return ( RandomAccessibleInterval< R > ) outputShm( name );
 	}
 
 	/**
@@ -468,10 +498,11 @@ public class OmniposeRunner implements AutoCloseable
 				service = null;
 			}
 		}
-		if ( inputImg != null )
+		if ( inputOwned && inputImg != null )
 		{
 			inputImg.close();
 			inputImg = null;
 		}
+		inputOwned = false;
 	}
 }
