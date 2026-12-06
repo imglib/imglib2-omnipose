@@ -1,12 +1,13 @@
 package net.imglib2.omnipose;
 
 import java.io.IOException;
+import java.util.function.Consumer;
 
 import org.apposed.appose.BuildException;
+import org.apposed.appose.TaskEvent;
 import org.apposed.appose.TaskException;
 
 import net.imglib2.RandomAccessibleInterval;
-import net.imglib2.omnipose.util.ApposeTaskListener;
 import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.IntegerType;
@@ -39,8 +40,8 @@ public class Omnipose
 	 * @param params
 	 *            the parameters to run Omnipose with.
 	 * @param listener
-	 *            the listener to receive progress updates and messages during
-	 *            the execution of the Omnipose task.
+	 *            the consumer receiving the events of each task run by this
+	 *            call.
 	 *
 	 * @return a {@link OmniposeOutput} object containing the label image, and
 	 *         optionally the flows image.
@@ -60,7 +61,7 @@ public class Omnipose
 			final AxisInfo axisInfo,
 			final R outputType,
 			final OmniposeParameters params,
-			final ApposeTaskListener listener ) throws BuildException, IOException, InterruptedException, TaskException
+			final Consumer< TaskEvent > listener ) throws BuildException, IOException, InterruptedException, TaskException
 	{
 		return run( img, axisInfo, outputType, params, listener );
 	}
@@ -69,7 +70,7 @@ public class Omnipose
 			final RandomAccessibleInterval< T > img,
 			final AxisInfo axisInfo,
 			final OmniposeParameters params,
-			final ApposeTaskListener listener ) throws BuildException, IOException, InterruptedException, TaskException
+			final Consumer< TaskEvent > listener ) throws BuildException, IOException, InterruptedException, TaskException
 	{
 		return omnipose( img, axisInfo, new UnsignedShortType(), params, listener );
 	}
@@ -95,7 +96,7 @@ public class Omnipose
 			final AxisInfo axisInfo,
 			final R outputType,
 			final OmniposeParameters params,
-			final ApposeTaskListener listener ) throws BuildException, IOException, InterruptedException, TaskException
+			final Consumer< TaskEvent > listener ) throws BuildException, IOException, InterruptedException, TaskException
 	{
 		if ( axisInfo.X() != 0 || axisInfo.Y() != 1 )
 			throw new IllegalArgumentException( "X and Y axes must be at positions 0 and 1 respectively." );

@@ -11,11 +11,12 @@ import ij.IJ;
 import ij.ImageJ;
 import ij.ImagePlus;
 import net.imglib2.RandomAccessibleInterval;
-import net.imglib2.omnipose.util.ApposeTaskListener;
-import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.img.Img;
 import net.imglib2.img.array.ArrayImgs;
 import net.imglib2.img.display.imagej.ImageJFunctions;
+import org.apposed.appose.TaskEvent;
+import java.util.function.Consumer;
+import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.RealType;
 import net.imglib2.type.numeric.integer.UnsignedByteType;
@@ -46,7 +47,7 @@ public class BasicUsage
 
 		final RandomAccessibleInterval< T > input = img;
 		final AxisInfo inputAxes = AxisInfo.XY;
-		final ApposeTaskListener listener = ApposeTaskListener.STD;
+		final Consumer< TaskEvent > listener = TaskListeners.STD;
 		final OmniposeParameters params = OmniposeParameters.builder()
 				.model( OmniposeBuiltinModels.BACT_PHASE_AFFINITY )
 				.channels( 1, 0 )
@@ -88,7 +89,7 @@ public class BasicUsage
 		final AxisInfo inputAxes = AxisInfo.XY;
 
 		// Get messages about installing and processing
-		final ApposeTaskListener listener = ApposeTaskListener.STD;
+		final Consumer< TaskEvent > listener = TaskListeners.STD;
 
 		// Specify the parameters
 		final OmniposeParameters params = OmniposeParameters.builder()
@@ -141,7 +142,7 @@ public class BasicUsage
 		// images are and the Omnipose runner are properly closed and cleaned up
 		// after use.
 
-		final OmniposeRunner runner = OmniposeRunner.create( ApposeTaskListener.VOID, params.torchVersion );
+		final OmniposeRunner runner = OmniposeRunner.create( TaskListeners.VOID, params.torchVersion );
 
 		try (runner)
 		{

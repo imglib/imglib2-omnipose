@@ -5,15 +5,19 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 import org.apache.commons.io.IOUtils;
 import org.apposed.appose.Appose;
 import org.apposed.appose.BuildException;
-import org.apposed.appose.Environment;
+import org.apposed.appose.BuildListener;
+import org.apposed.appose.LazyEnvironment;
 import org.apposed.appose.NDArray;
-import org.apposed.appose.Service;
+import org.apposed.appose.ResidentWorker;
 import org.apposed.appose.Service.Task;
 import org.apposed.appose.Service.TaskStatus;
+import org.apposed.appose.TaskEvent;
 import org.apposed.appose.TaskException;
 
 import net.imglib2.Dimensions;
@@ -21,7 +25,6 @@ import net.imglib2.FinalDimensions;
 import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.appose.ShmImg;
 import net.imglib2.img.Img;
-import net.imglib2.omnipose.util.ApposeTaskListener;
 import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.IntegerType;
@@ -37,12 +40,16 @@ import net.imglib2.util.Util;
 /**
  * Runs Omnipose through Appose, exchanging images as shared-memory buffers.
  * <p>
- * The input image is copied to a {@link ShmImg} buffer, which is passed
- * directly in the Appose task inputs; the imglib2-appose
- * {@code ImgLib2Codec} sends it as an NDArray without extra copies. The
- * Python worker returns its outputs as managed shared-memory NDArrays, which
- * this class wraps in {@link ShmImg} and copies into the requested output
- * images.
+ * The runner uses a {@link ResidentWorker}: the worker process stays alive
+ * across runs, so the Omnipose model loaded by the Python script is reused.
+ * The underlying {@link LazyEnvironment} is shared by all runners of this
+ * JVM, and built only once per environment.
+ * <p>
+ * The input image is copied to a {@link ShmImg} buffer (or used as is if it
+ * is already one), which is passed directly in the Appose task inputs; the
+ * imglib2-appose {@code ImgLib2Codec} sends it as an NDArray without extra
+ * copies. The Python worker returns its outputs as managed shared-memory
+ * NDArrays, which this class wraps in {@link ShmImg}.
  */
 public class OmniposeRunner implements AutoCloseable
 {
@@ -53,11 +60,44 @@ public class OmniposeRunner implements AutoCloseable
 
 	private static final String FLOWS = "flows";
 
-	private final ApposeTaskListener listener;
+	/**
+	 * Name of the pixi environment directory, shared by all the torch
+	 * variants. Builds are serialized across runners thanks to
+	 * {@link LazyEnvironment}.
+	 */
+	private static final String ENVIRONMENT_NAME = "omnipose-appose";
 
-	private final String envName;
+	/** Shared environments, keyed by the pixi sub-environment to activate. */
+	private static final Map< String, LazyEnvironment > ENVIRONMENTS = new ConcurrentHashMap<>();
 
-	private Service service;
+	/** Build listener writing to the standard streams. */
+	private static final BuildListener STDOUT_BUILD_LISTENER = new BuildListener()
+	{
+		@Override
+		public void buildOutput( final String envName, final String text )
+		{
+			System.out.println( text );
+		}
+
+		@Override
+		public void buildError( final String envName, final String text )
+		{
+			System.err.println( text );
+		}
+
+		@Override
+		public void buildProgress( final String envName, final String title, final long current, final long maximum )
+		{
+			if ( maximum > 0 )
+				System.out.println( String.format( "%s - %s: %.1f%%", envName, title, 100. * current / maximum ) );
+			else if ( title != null && !title.isEmpty() )
+				System.out.println( envName + " - " + title );
+		}
+	};
+
+	private final ResidentWorker worker;
+
+	private final Consumer< TaskEvent > taskListener;
 
 	private String runScript;
 
@@ -79,43 +119,23 @@ public class OmniposeRunner implements AutoCloseable
 
 	private NativeType< ? > labelType;
 
-	private OmniposeRunner( final String envName, final ApposeTaskListener listener )
+	private OmniposeRunner( final ResidentWorker worker, final Consumer< TaskEvent > taskListener )
 	{
-		this.envName = envName;
-		this.listener = listener;
+		this.worker = worker;
+		this.taskListener = taskListener;
 	}
 
 	/**
-	 * Initializes the runner: builds or reuses the Python environment, opens
-	 * the worker, and loads the scripts. Must be called before
-	 * {@link #setInput} and {@link #run}.
+	 * Initializes the runner: builds the Python environment if needed and
+	 * starts the worker. Optional: {@link #run} starts the worker on first
+	 * use anyway.
 	 *
-	 * @throws IOException
-	 *             if reading the scripts or environment specification fails.
 	 * @throws BuildException
 	 *             if installing and building the Python environment fails.
-	 * @throws InterruptedException
-	 *             if the thread is interrupted while the environment builds.
-	 * @throws TaskException
-	 *             if the init task fails.
 	 */
-	public void init() throws IOException, BuildException, InterruptedException, TaskException
+	public void init() throws BuildException
 	{
-		if ( service != null )
-			throw new IllegalStateException( "init() must be called only once." );
-
-		final String pixiToml = IOUtils.toString( OmniposeRunner.class.getResource( "pixi.toml" ), StandardCharsets.UTF_8 );
-		final String utilScript = IOUtils.toString( OmniposeRunner.class.getResource( "omnipose_utils.py" ), StandardCharsets.UTF_8 );
-		this.runScript = IOUtils.toString( OmniposeRunner.class.getResource( "omnipose.py" ), StandardCharsets.UTF_8 );
-
-		final Environment env = Appose
-				.pixi()
-				.content( pixiToml )
-				.subscribeProgress( listener.progressListener() )
-				.subscribeOutput( listener.outputListener() )
-				.subscribeError( listener.errorListener() )
-				.build();
-		this.service = env.activate( envName ).python().init( utilScript );
+		worker.service();
 	}
 
 	/**
@@ -130,7 +150,8 @@ public class OmniposeRunner implements AutoCloseable
 
 	/**
 	 * Sets the input image, and records the desired pixel type for the labels
-	 * output.
+	 * output. If the input is a {@link ShmImg}, it is used as is, without
+	 * copy, and it will not be closed by this runner.
 	 *
 	 * @param <T>
 	 *            the pixel type of the input image.
@@ -178,12 +199,14 @@ public class OmniposeRunner implements AutoCloseable
 	 *            the parameters to run Omnipose with.
 	 * @throws IllegalStateException
 	 *             if {@link #setInput} has not been called.
+	 * @throws BuildException
+	 *             if the worker needs to be started and fails.
 	 * @throws InterruptedException
 	 *             if the thread is interrupted while waiting for the task.
 	 * @throws RuntimeException
 	 *             if the Python task fails.
 	 */
-	public void run( final OmniposeParameters params ) throws InterruptedException, TaskException
+	public void run( final OmniposeParameters params ) throws BuildException, InterruptedException, TaskException
 	{
 		Objects.requireNonNull( params, "params" );
 
@@ -196,21 +219,41 @@ public class OmniposeRunner implements AutoCloseable
 		map.put( INPUT, inputImg );
 		map.put( "output_dtype", toPythonDType( labelType ) );
 
-		runTask( map );
+		// Serialize runs on this worker, so that the model state stays consistent.
+		worker.exclusive().lock();
+		try
+		{
+			final Task task = worker.task( runScript(), map );
+			task.listen( taskListener );
+			task.start();
+			task.waitFor();
+
+			if ( task.status != TaskStatus.COMPLETE )
+				throw new RuntimeException( "Python script failed with error: " + task.error );
+
+			this.lastTask = task;
+			processed = true;
+		}
+		finally
+		{
+			worker.exclusive().unlock();
+		}
 	}
 
-	private void runTask( final Map< String, Object > map ) throws InterruptedException, TaskException
+	private String runScript() throws BuildException
 	{
-		final Task task = service.task( runScript, map );
-		task.listen( listener.taskListener() );
-		task.start();
-		task.waitFor();
-
-		if ( task.status != TaskStatus.COMPLETE )
-			throw new RuntimeException( "Python script failed with error: " + task.error );
-
-		this.lastTask = task;
-		processed = true;
+		if ( runScript == null )
+		{
+			try
+			{
+				runScript = IOUtils.toString( OmniposeRunner.class.getResource( "omnipose.py" ), StandardCharsets.UTF_8 );
+			}
+			catch ( final IOException e )
+			{
+				throw new BuildException( e );
+			}
+		}
+		return runScript;
 	}
 
 	/**
@@ -326,26 +369,35 @@ public class OmniposeRunner implements AutoCloseable
 				axesFlows );
 	}
 
-	@SuppressWarnings( "unchecked" )
-	private < R extends NativeType< R > > RandomAccessibleInterval< R > zeroCopy( final String name )
-	{
-		return ( RandomAccessibleInterval< R > ) outputShm( name );
-	}
-
 	/**
 	 * Creates a runner that selects the environment feature matching the
-	 * current operating system and CUDA availability.
+	 * current operating system and CUDA availability. Runners of this JVM
+	 * share the underlying environment, which is built on first use.
 	 *
-	 * @param listener
-	 *            the listener receiving progress and messages.
+	 * @param taskListener
+	 *            the listener receiving the events of each task run by this
+	 *            runner.
 	 * @param torchVersion
 	 *            the CUDA feature to use on GPU-capable machines, e.g. "cu126".
 	 * @return a new runner.
+	 * @throws IOException
+	 *             if reading the environment specification or scripts fails.
 	 */
-	public static OmniposeRunner create( final ApposeTaskListener listener, final String torchVersion )
+	public static OmniposeRunner create( final Consumer< TaskEvent > taskListener, final String torchVersion ) throws IOException
 	{
 		final String envName = "omnipose-" + getTorchInstallSuffix( torchVersion );
-		return new OmniposeRunner( envName, listener );
+		final String pixiToml = IOUtils.toString( OmniposeRunner.class.getResource( "pixi.toml" ), StandardCharsets.UTF_8 );
+		final String utilScript = IOUtils.toString( OmniposeRunner.class.getResource( "omnipose_utils.py" ), StandardCharsets.UTF_8 );
+
+		final LazyEnvironment environment = ENVIRONMENTS.computeIfAbsent( envName, name ->
+		{
+			final LazyEnvironment env = new LazyEnvironment( ENVIRONMENT_NAME, Appose.pixi().content( pixiToml ), name );
+			env.addBuildListener( STDOUT_BUILD_LISTENER );
+			return env;
+		} );
+
+		final ResidentWorker worker = new ResidentWorker( environment, e -> e.python().init( utilScript ) );
+		return new OmniposeRunner( worker, taskListener );
 	}
 
 	private boolean hasOutput( final String name )
@@ -361,17 +413,22 @@ public class OmniposeRunner implements AutoCloseable
 		return new ShmImg<>( ( NDArray ) output );
 	}
 
+	@SuppressWarnings( "unchecked" )
+	private < R extends NativeType< R > > RandomAccessibleInterval< R > zeroCopy( final String name )
+	{
+		return ( RandomAccessibleInterval< R > ) outputShm( name );
+	}
+
 	/**
 	 * Returns an existing shared-memory buffer if its pixel type and
 	 * dimensions match the input, otherwise a new one; then copies the input
 	 * into it.
 	 */
-	@SuppressWarnings( "unchecked" )
 	private static < T extends NativeType< T > > ShmImg< T > ensureShm( final ShmImg< ? > existing, final RandomAccessibleInterval< T > input )
 	{
 		if ( existing != null
 				&& existing.getType().getClass().equals( input.randomAccess().get().getClass() )
-				&& Intervals.equalDimensions( ( Dimensions ) existing, ( Dimensions ) input ) )
+				&& Intervals.equalDimensions( existing, input ) )
 			return ( ShmImg< T > ) existing;
 
 		if ( existing != null )
@@ -387,7 +444,7 @@ public class OmniposeRunner implements AutoCloseable
 
 	private static void checkDims( final String name, final ShmImg< ? > source, final RandomAccessibleInterval< ? > destination )
 	{
-		if ( !Intervals.equalDimensions( ( Dimensions ) source, ( Dimensions ) destination ) )
+		if ( !Intervals.equalDimensions( source, destination ) )
 			throw new IllegalArgumentException(
 					"Destination for '" + name + "' has dimensions "
 							+ Intervals.toString( destination )
@@ -484,25 +541,19 @@ public class OmniposeRunner implements AutoCloseable
 		}
 	}
 
+	/**
+	 * Releases the worker process of this runner. The environment stays
+	 * built, and will be reused by other runners of this JVM.
+	 */
 	@Override
 	public void close()
 	{
-		if ( service != null )
-		{
-			try
-			{
-				service.close();
-			}
-			finally
-			{
-				service = null;
-			}
-		}
 		if ( inputOwned && inputImg != null )
 		{
 			inputImg.close();
 			inputImg = null;
 		}
 		inputOwned = false;
+		worker.close();
 	}
 }

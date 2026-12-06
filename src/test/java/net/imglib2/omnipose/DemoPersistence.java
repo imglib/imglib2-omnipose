@@ -7,7 +7,8 @@ import org.apposed.appose.TaskException;
 
 import ij.IJ;
 import ij.ImagePlus;
-import net.imglib2.omnipose.util.ApposeTaskListener;
+import org.apposed.appose.TaskEvent;
+import java.util.function.Consumer;
 import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.img.Img;
 import net.imglib2.img.array.ArrayImgs;
@@ -49,7 +50,7 @@ public class DemoPersistence
 
 		try (
 				final OmniposeRunner runner = OmniposeRunner.create(
-						ApposeTaskListener.STD,
+						TaskListeners.STD,
 						params1.torchVersion );)
 		{
 			System.out.println( "Init." );
