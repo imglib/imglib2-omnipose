@@ -7,8 +7,8 @@ import org.apposed.appose.TaskException;
 import org.junit.Assert;
 import org.junit.Test;
 
-import net.imglib2.appose.util.ApposeTaskListener;
-import net.imglib2.appose.util.AxisInfo;
+import net.imglib2.omnipose.util.ApposeTaskListener;
+import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.img.array.ArrayImgs;
 
 /**

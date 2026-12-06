@@ -6,7 +6,7 @@ import org.apposed.appose.TaskException;
 
 import net.imglib2.FinalDimensions;
 import net.imglib2.RandomAccessibleInterval;
-import net.imglib2.appose.util.AxisInfo;
+import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.img.Img;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.IntegerType;

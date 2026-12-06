@@ -11,8 +11,8 @@ import ij.IJ;
 import ij.ImageJ;
 import ij.ImagePlus;
 import net.imglib2.RandomAccessibleInterval;
-import net.imglib2.appose.util.ApposeTaskListener;
-import net.imglib2.appose.util.AxisInfo;
+import net.imglib2.omnipose.util.ApposeTaskListener;
+import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.img.Img;
 import net.imglib2.img.array.ArrayImgs;
 import net.imglib2.img.display.imagej.ImageJFunctions;
@@ -30,8 +30,8 @@ public class BasicUsage
 		try
 		{
 			basicUsage( args );
-//			outputType( args );
-//			omniposeRunner( args );
+			outputType( args );
+			omniposeRunner( args );
 		}
 		catch ( final Exception e )
 		{
@@ -72,8 +72,8 @@ public class BasicUsage
 
 	public static < T extends RealType< T > & NativeType< T > > void basicUsage( final String[] args ) throws BuildException, IOException, InterruptedException, TaskException
 	{
-		final String filePath = "samples/20230331_washed_XY1.ome-1_stabilized_cropped-50-60.tif";
-//		final String filePath = "samples/20230331_washed_XY1.ome-1_stabilized_cropped-t61.tif";
+//		final String filePath = "samples/20230331_washed_XY1.ome-1_stabilized_cropped-50-60.tif";
+		final String filePath = "samples/20230331_washed_XY1.ome-1_stabilized_cropped-t61.tif";
 
 		// Demo preparation. We use IJ for this one.
 		ImageJ.main( args );
