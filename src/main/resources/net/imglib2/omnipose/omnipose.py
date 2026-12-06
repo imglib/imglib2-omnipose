@@ -159,9 +159,7 @@ else:
 
 # load arguments and input from Appose task
 if appose_mode:
-    fiji_image = globals()["input"]
-    fiji_output_labels = globals()["output_labels"]
-    fiji_output_flows = globals()["output_flows"]
+    input_image = globals()["input"].ndarray()
 
     cell_channel_index: int | None = globals()["chan1"]
     nuclei_channel_index: int | None = globals()["chan2"]
@@ -172,12 +170,7 @@ if appose_mode:
     anisotropy: float = globals()["anisotropy"]
     niter: int | None = globals()["niter"]
     use_gpu: bool = globals()["use_gpu"]
-
-    input_image = fiji_image.ndarray()
-    output_labels = fiji_output_labels.ndarray()
-    output_flows = (
-        fiji_output_flows.ndarray() if fiji_output_flows is not None else None
-    )
+    label_dtype: str = globals()["output_dtype"]
 
     if channel_axis is None:
         channels = None
@@ -258,10 +251,13 @@ if compute_flows:
 #     message=f"Omnipose: Returning results (after flip: labels shape={masks.shape}, flows shape={flows.shape if compute_flows else 'N/A'})")
 
 if appose_mode:
-    # Write masks into the shared output image.
-    output_labels[:] = masks
+    # Return the outputs. With the Appose chunky branch, numpy arrays are
+    # sent back as managed shared-memory NDArrays. The eval prepends a
+    # singleton batch dim to the results, which we squeeze so that the
+    # returned shapes match the input shapes.
+    task.outputs["labels"] = np.squeeze(masks).astype(label_dtype)
     if compute_flows:
-        output_flows[:] = flows
+        task.outputs["flows"] = np.squeeze(flows)
 else:
     save_path = os.path.join(sample_folder, test_file.replace(".tif", "_masks.tif"))
     io.imsave(save_path, masks.astype(np.uint16))

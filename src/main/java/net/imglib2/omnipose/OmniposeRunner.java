@@ -10,6 +10,7 @@ import org.apache.commons.io.IOUtils;
 import org.apposed.appose.Appose;
 import org.apposed.appose.BuildException;
 import org.apposed.appose.Environment;
+import org.apposed.appose.NDArray;
 import org.apposed.appose.Service;
 import org.apposed.appose.Service.Task;
 import org.apposed.appose.Service.TaskStatus;
@@ -26,6 +27,8 @@ import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.IntegerType;
 import net.imglib2.type.numeric.RealType;
 import net.imglib2.type.numeric.integer.UnsignedByteType;
+import net.imglib2.type.numeric.integer.UnsignedIntType;
+import net.imglib2.type.numeric.integer.UnsignedLongType;
 import net.imglib2.type.numeric.integer.UnsignedShortType;
 import net.imglib2.util.ImgUtil;
 import net.imglib2.util.Intervals;
@@ -34,19 +37,21 @@ import net.imglib2.util.Util;
 /**
  * Runs Omnipose through Appose, exchanging images as shared-memory buffers.
  * <p>
- * Input, labels and flows images are {@link ShmImg} buffers backed by named
- * shared-memory blocks. They are passed directly in the Appose task inputs,
- * from where the imglib2-appose {@code ImgLib2Codec} sends them as NDArrays
- * without extra copies.
+ * The input image is copied to a {@link ShmImg} buffer, which is passed
+ * directly in the Appose task inputs; the imglib2-appose
+ * {@code ImgLib2Codec} sends it as an NDArray without extra copies. The
+ * Python worker returns its outputs as managed shared-memory NDArrays, which
+ * this class wraps in {@link ShmImg} and copies into the requested output
+ * images.
  */
 public class OmniposeRunner implements AutoCloseable
 {
 
 	private static final String INPUT = "input";
 
-	private static final String LABELS = "output_labels";
+	private static final String LABELS = "labels";
 
-	private static final String FLOWS = "output_flows";
+	private static final String FLOWS = "flows";
 
 	private final ApposeTaskListener listener;
 
@@ -58,19 +63,13 @@ public class OmniposeRunner implements AutoCloseable
 
 	private boolean processed = false;
 
+	private Task lastTask;
+
 	private ShmImg< ? > inputImg;
-
-	private ShmImg< ? > labelsImg;
-
-	private ShmImg< ? > flowsImg;
 
 	private AxisInfo axisInfo;
 
-	private Dimensions inputDimensions;
-
 	private Dimensions labelDimensions;
-
-	private Dimensions flowDimensions;
 
 	private NativeType< ? > labelType;
 
@@ -114,7 +113,7 @@ public class OmniposeRunner implements AutoCloseable
 	}
 
 	/**
-	 * Sets the input image and prepares the labels output buffer. Same as
+	 * Sets the input image. Same as
 	 * {@link #setInput(RandomAccessibleInterval, AxisInfo, IntegerType)} with
 	 * {@link UnsignedShortType} output labels.
 	 */
@@ -124,8 +123,8 @@ public class OmniposeRunner implements AutoCloseable
 	}
 
 	/**
-	 * Sets the input image, copies it to a shared-memory buffer, and prepares
-	 * the labels output buffer of the specified type.
+	 * Sets the input image, and records the desired pixel type for the labels
+	 * output.
 	 *
 	 * @param <T>
 	 *            the pixel type of the input image.
@@ -145,17 +144,17 @@ public class OmniposeRunner implements AutoCloseable
 		Objects.requireNonNull( outputType, "outputType" );
 
 		this.axisInfo = axisInfo;
-		this.inputDimensions = new FinalDimensions( input );
 		this.labelDimensions = outputLabelDimensions( input, axisInfo );
 		this.labelType = outputType.copy();
 
 		inputImg = ensureShm( inputImg, input );
-		labelsImg = ensureShm( labelsImg, outputType.copy(), labelDimensions );
 		processed = false;
 	}
 
 	/**
-	 * Runs Omnipose on the input image set by {@link #setInput}.
+	 * Runs Omnipose on the input image set by {@link #setInput}. The outputs
+	 * can be retrieved afterwards with {@link #getOutputLabels},
+	 * {@link #getOutputFlows} or {@link #getOutput}.
 	 *
 	 * @param params
 	 *            the parameters to run Omnipose with.
@@ -173,27 +172,11 @@ public class OmniposeRunner implements AutoCloseable
 		if ( inputImg == null )
 			throw new IllegalStateException( "The input image has not been set. Please execute setInput() first." );
 
-		if ( params.computeFlows )
-		{
-			flowDimensions = outputFlowDimensions( inputDimensions, axisInfo );
-			flowsImg = ensureShm( flowsImg, new UnsignedByteType(), flowDimensions );
-		}
-		else
-		{
-			if ( flowsImg != null )
-			{
-				flowsImg.close();
-				flowsImg = null;
-			}
-			flowDimensions = null;
-		}
-
 		// Everything Omnipose but images.
 		final Map< String, Object > map = new LinkedHashMap<>( params.toApposeMap( axisInfo ) );
-		// The input / output images.
+		// The input image, and the requested labels pixel type.
 		map.put( INPUT, inputImg );
-		map.put( LABELS, labelsImg );
-		map.put( FLOWS, flowsImg );
+		map.put( "output_dtype", toPythonDType( labelType ) );
 
 		runTask( map );
 	}
@@ -208,6 +191,7 @@ public class OmniposeRunner implements AutoCloseable
 		if ( task.status != TaskStatus.COMPLETE )
 			throw new RuntimeException( "Python script failed with error: " + task.error );
 
+		this.lastTask = task;
 		processed = true;
 	}
 
@@ -222,8 +206,15 @@ public class OmniposeRunner implements AutoCloseable
 	public < R extends IntegerType< R > & NativeType< R > > void getOutputLabels( final RandomAccessibleInterval< R > outputLabels )
 	{
 		requireProcessed();
-		checkMatch( LABELS, labelsImg, outputLabels );
-		copyShm( labelsImg, outputLabels );
+		try ( final ShmImg< ? > shm = outputShm( LABELS ) )
+		{
+			checkDims( LABELS, shm, outputLabels );
+			copyShm( shm, outputLabels );
+		}
+		catch ( final Exception e )
+		{
+			throw new RuntimeException( e );
+		}
 	}
 
 	/**
@@ -254,10 +245,15 @@ public class OmniposeRunner implements AutoCloseable
 	public void getOutputFlows( final RandomAccessibleInterval< UnsignedByteType > outputFlows )
 	{
 		requireProcessed();
-		if ( flowsImg == null )
-			throw new IllegalStateException( "Output flows were not computed." );
-		checkMatch( FLOWS, flowsImg, outputFlows );
-		copyShm( flowsImg, outputFlows );
+		try ( final ShmImg< ? > shm = outputShm( FLOWS ) )
+		{
+			checkDims( FLOWS, shm, outputFlows );
+			copyShm( shm, outputFlows );
+		}
+		catch ( final Exception e )
+		{
+			throw new RuntimeException( e );
+		}
 	}
 
 	/**
@@ -269,15 +265,18 @@ public class OmniposeRunner implements AutoCloseable
 	public Img< UnsignedByteType > getOutputFlows()
 	{
 		requireProcessed();
-		if ( flowsImg == null )
-			throw new IllegalStateException( "Output flows were not computed." );
-
-		final Img< UnsignedByteType > outputFlows = Util
-				.getArrayOrCellImgFactory( flowDimensions, new UnsignedByteType() )
-				.create( flowDimensions );
-
-		getOutputFlows( outputFlows );
-		return outputFlows;
+		try ( final ShmImg< ? > shm = outputShm( FLOWS ) )
+		{
+			final Img< UnsignedByteType > outputFlows = Util
+					.getArrayOrCellImgFactory( shm, new UnsignedByteType() )
+					.create( shm );
+			copyShm( shm, outputFlows );
+			return outputFlows;
+		}
+		catch ( final Exception e )
+		{
+			throw new RuntimeException( e );
+		}
 	}
 
 	/**
@@ -287,9 +286,9 @@ public class OmniposeRunner implements AutoCloseable
 	public < R extends IntegerType< R > & NativeType< R > > OmniposeOutput< R > getOutput()
 	{
 		final Img< R > outputLabels = getOutputLabels();
-		final Img< UnsignedByteType > outputFlows = flowsImg == null
-				? null
-				: getOutputFlows();
+		final Img< UnsignedByteType > outputFlows = hasOutput( FLOWS )
+				? getOutputFlows()
+				: null;
 
 		final AxisInfo axesLabels = axisInfo.removeChannelDim();
 		final AxisInfo axesFlows = outputFlows == null
@@ -319,29 +318,35 @@ public class OmniposeRunner implements AutoCloseable
 		return new OmniposeRunner( envName, listener );
 	}
 
-	/**
-	 * Returns an existing shared-memory buffer if its pixel type and
-	 * dimensions match the source, otherwise a new one; then copies the source
-	 * into it.
-	 */
-	private static < T extends NativeType< T > > ShmImg< T > ensureShm( final ShmImg< ? > existing, final RandomAccessibleInterval< T > input )
+	private boolean hasOutput( final String name )
 	{
-		final ShmImg< T > shm = ensureShm( existing, input.randomAccess().get().copy(), input );
-		ImgUtil.copy( input, shm );
-		return shm;
+		return lastTask.outputs.get( name ) != null;
 	}
 
+	private ShmImg< ? > outputShm( final String name )
+	{
+		final Object output = lastTask.outputs.get( name );
+		if ( !( output instanceof NDArray ) )
+			throw new IllegalStateException( "The task did not return '" + name + "' as an image." );
+		return new ShmImg<>( ( NDArray ) output );
+	}
+
+	/**
+	 * Returns an existing shared-memory buffer if its pixel type and
+	 * dimensions match the input, otherwise a new one; then copies the input
+	 * into it.
+	 */
 	@SuppressWarnings( "unchecked" )
-	private static < T extends NativeType< T > > ShmImg< T > ensureShm( final ShmImg< ? > existing, final T type, final Dimensions dimensions )
+	private static < T extends NativeType< T > > ShmImg< T > ensureShm( final ShmImg< ? > existing, final RandomAccessibleInterval< T > input )
 	{
 		if ( existing != null
-				&& existing.getType().getClass().equals( type.getClass() )
-				&& Intervals.equalDimensions( existing, dimensions ) )
+				&& existing.getType().getClass().equals( input.randomAccess().get().getClass() )
+				&& Intervals.equalDimensions( ( Dimensions ) existing, ( Dimensions ) input ) )
 			return ( ShmImg< T > ) existing;
 
 		if ( existing != null )
 			existing.close();
-		return new ShmImg<>( type.copy(), toInts( dimensions ) );
+		return ShmImg.copyOf( input );
 	}
 
 	@SuppressWarnings( "unchecked" )
@@ -350,23 +355,14 @@ public class OmniposeRunner implements AutoCloseable
 		ImgUtil.copy( ( ShmImg< T > ) source, destination );
 	}
 
-	private static void checkMatch( final String name, final ShmImg< ? > source, final RandomAccessibleInterval< ? > destination )
+	private static void checkDims( final String name, final ShmImg< ? > source, final RandomAccessibleInterval< ? > destination )
 	{
-		if ( !Intervals.equalDimensions( source, destination ) )
+		if ( !Intervals.equalDimensions( ( Dimensions ) source, ( Dimensions ) destination ) )
 			throw new IllegalArgumentException(
 					"Destination for '" + name + "' has dimensions "
 							+ Intervals.toString( destination )
-							+ " but buffer has dimensions "
+							+ " but Omnipose returned dimensions "
 							+ Intervals.toString( source ) );
-
-		final String sourceType = source.getType().getClass().getSimpleName();
-		final String destinationType = destination.randomAccess().get().getClass().getSimpleName();
-		if ( !sourceType.equals( destinationType ) )
-			throw new IllegalArgumentException(
-					"Destination for '" + name + "' has type "
-							+ destinationType
-							+ " but buffer has type "
-							+ sourceType );
 	}
 
 	private void requireProcessed()
@@ -375,13 +371,17 @@ public class OmniposeRunner implements AutoCloseable
 			throw new IllegalStateException( "The task has not been run yet. Please execute run() first." );
 	}
 
-	private static int[] toInts( final Dimensions dimensions )
+	private static String toPythonDType( final NativeType< ? > type )
 	{
-		final long[] dims = dimensions.dimensionsAsLongArray();
-		final int[] result = new int[ dims.length ];
-		for ( int d = 0; d < dims.length; d++ )
-			result[ d ] = Math.toIntExact( dims[ d ] );
-		return result;
+		if ( type instanceof UnsignedByteType )
+			return "uint8";
+		if ( type instanceof UnsignedShortType )
+			return "uint16";
+		if ( type instanceof UnsignedIntType )
+			return "uint32";
+		if ( type instanceof UnsignedLongType )
+			return "uint64";
+		return "uint16";
 	}
 
 	private static Dimensions outputLabelDimensions( final Dimensions input, final AxisInfo axisInfo )
@@ -397,30 +397,6 @@ public class OmniposeRunner implements AutoCloseable
 		for ( int d = 0; d < dims.length; d++ )
 			if ( d != axisInfo.C() )
 				result[ j++ ] = dims[ d ];
-
-		return new FinalDimensions( result );
-	}
-
-	private static Dimensions outputFlowDimensions( final Dimensions input, final AxisInfo axisInfo )
-	{
-		final long[] dims = input.dimensionsAsLongArray();
-
-		if ( axisInfo.C() < 0 )
-		{
-			final long[] result = new long[ dims.length + 1 ];
-
-			result[ 0 ] = dims[ 0 ];
-			result[ 1 ] = dims[ 1 ];
-			result[ 2 ] = 3;
-
-			for ( int d = 2; d < dims.length; d++ )
-				result[ d + 1 ] = dims[ d ];
-
-			return new FinalDimensions( result );
-		}
-
-		final long[] result = dims.clone();
-		result[ axisInfo.C() ] = 3;
 
 		return new FinalDimensions( result );
 	}
@@ -496,16 +472,6 @@ public class OmniposeRunner implements AutoCloseable
 		{
 			inputImg.close();
 			inputImg = null;
-		}
-		if ( labelsImg != null )
-		{
-			labelsImg.close();
-			labelsImg = null;
-		}
-		if ( flowsImg != null )
-		{
-			flowsImg.close();
-			flowsImg = null;
 		}
 	}
 }
