@@ -89,9 +89,9 @@
 		<scijava.jvm.version>21</scijava.jvm.version>
 		<scijava.jvm.build.version>[21,)</scijava.jvm.build.version>
 
-		<!-- NB: Snapshot versions from the chunky branches of the appose
-		     repositories, providing managed shared memory. -->
-		<appose.version>0.12.1-SNAPSHOT</appose.version>
+		<!-- NB: Local snapshot merging the chunky managed shared memory with
+		     the main branch (LazyEnvironment, ResidentWorker, BuildListener). -->
+		<appose.version>0.13.0-SNAPSHOT</appose.version>
 		<imglib2-appose.version>0.9.1-SNAPSHOT</imglib2-appose.version>
 
 		<!-- NB: Deploy releases to the SciJava Maven repository. -->
