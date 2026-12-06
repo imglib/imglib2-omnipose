@@ -26,7 +26,8 @@ git = "*"
 llvmlite = "*"
 
 [pypi-dependencies]
-appose = ">=0.10.1,<0.12"
+# appose-python with managed shared memory support, pinned to the chunky branch head.
+appose = { git = "https://github.com/apposed/appose-python.git", rev = "27cdf4c6421dca55eb9e80a6e7869993bbe55170" }
 
 # Omnipose v2 commit provided by Kevin.
 omnipose = { git = "https://github.com/kevinjohncutler/omnipose.git", rev = "6c773851fc7d1f1ff4343423cc36f9f2f26f0c7b" }
