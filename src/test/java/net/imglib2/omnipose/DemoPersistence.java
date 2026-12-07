@@ -7,13 +7,11 @@ import org.apposed.appose.TaskException;
 
 import ij.IJ;
 import ij.ImagePlus;
-import org.apposed.appose.TaskEvent;
-import java.util.function.Consumer;
-import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.img.Img;
 import net.imglib2.img.array.ArrayImgs;
 import net.imglib2.img.display.imagej.ImageJFunctions;
 import net.imglib2.loops.LoopBuilder;
+import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.RealType;
 import net.imglib2.type.numeric.integer.UnsignedLongType;
