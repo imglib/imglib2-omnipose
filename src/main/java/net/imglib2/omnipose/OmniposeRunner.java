@@ -424,11 +424,12 @@ public class OmniposeRunner implements AutoCloseable
 	 * dimensions match the input, otherwise a new one; then copies the input
 	 * into it.
 	 */
+	@SuppressWarnings( "unchecked" )
 	private static < T extends NativeType< T > > ShmImg< T > ensureShm( final ShmImg< ? > existing, final RandomAccessibleInterval< T > input )
 	{
 		if ( existing != null
 				&& existing.getType().getClass().equals( input.randomAccess().get().getClass() )
-				&& Intervals.equalDimensions( existing, input ) )
+				&& Intervals.equalDimensions( ( Dimensions ) existing, ( Dimensions ) input ) )
 			return ( ShmImg< T > ) existing;
 
 		if ( existing != null )
@@ -444,7 +445,7 @@ public class OmniposeRunner implements AutoCloseable
 
 	private static void checkDims( final String name, final ShmImg< ? > source, final RandomAccessibleInterval< ? > destination )
 	{
-		if ( !Intervals.equalDimensions( source, destination ) )
+		if ( !Intervals.equalDimensions( ( Dimensions ) source, ( Dimensions ) destination ) )
 			throw new IllegalArgumentException(
 					"Destination for '" + name + "' has dimensions "
 							+ Intervals.toString( destination )
