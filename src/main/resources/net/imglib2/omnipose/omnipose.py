@@ -205,6 +205,8 @@ else:
     use_gpu = False
 
 use_gpu, device = get_torch_device(use_gpu)
+import os
+task.update(message=f"Omnipose: worker pid={os.getpid()}")
 task.update(message=f"Start Omnipose (device={device})")
 
 start_time = time.time()
