@@ -2,12 +2,13 @@ package net.imglib2.omnipose;
 
 import java.util.function.DoubleConsumer;
 
+import org.apposed.appose.BuildException;
 import org.apposed.appose.TaskException;
 
 import net.imglib2.FinalDimensions;
 import net.imglib2.RandomAccessibleInterval;
-import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.img.Img;
+import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.IntegerType;
 import net.imglib2.type.numeric.RealType;
@@ -42,7 +43,7 @@ public class OmniposeRunnerWrapper
 			final RandomAccessibleInterval< T > input,
 			final AxisInfo axisInfo,
 			final R outputType,
-			final OmniposeParameters params ) throws InterruptedException, TaskException
+			final OmniposeParameters params ) throws InterruptedException, TaskException, BuildException
 	{
 		if ( axisInfo.T() < 0 )
 			throw new IllegalArgumentException( "This wrapper process timepoints sequentially, so the input must have a time axis." );
