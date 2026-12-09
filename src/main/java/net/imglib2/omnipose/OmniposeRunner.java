@@ -21,11 +21,9 @@ import org.apposed.appose.TaskEvent;
 import org.apposed.appose.TaskException;
 
 import net.imglib2.Dimensions;
-import net.imglib2.FinalDimensions;
 import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.appose.ShmImg;
 import net.imglib2.appose.util.AxisInfo;
-import net.imglib2.img.Img;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.IntegerType;
 import net.imglib2.type.numeric.RealType;
@@ -33,9 +31,7 @@ import net.imglib2.type.numeric.integer.UnsignedByteType;
 import net.imglib2.type.numeric.integer.UnsignedIntType;
 import net.imglib2.type.numeric.integer.UnsignedLongType;
 import net.imglib2.type.numeric.integer.UnsignedShortType;
-import net.imglib2.util.ImgUtil;
 import net.imglib2.util.Intervals;
-import net.imglib2.util.Util;
 
 /**
  * Runs Omnipose through Appose, exchanging images as shared-memory buffers.
@@ -89,8 +85,6 @@ public class OmniposeRunner implements AutoCloseable
 	private boolean inputOwned = false;
 
 	private AxisInfo axisInfo;
-
-	private Dimensions labelDimensions;
 
 	private NativeType< ? > labelType;
 
@@ -146,7 +140,6 @@ public class OmniposeRunner implements AutoCloseable
 		Objects.requireNonNull( outputType, "outputType" );
 
 		this.axisInfo = axisInfo;
-		this.labelDimensions = outputLabelDimensions( input, axisInfo );
 		this.labelType = outputType.copy();
 
 		if ( input instanceof ShmImg< ? > )
@@ -167,8 +160,7 @@ public class OmniposeRunner implements AutoCloseable
 
 	/**
 	 * Runs Omnipose on the input image set by {@link #setInput}. The outputs
-	 * can be retrieved afterwards with {@link #getOutputLabels},
-	 * {@link #getOutputFlows} or {@link #getOutput}.
+	 * can be retrieved afterwards with {@link #getOutput}.
 	 *
 	 * @param params
 	 *            the parameters to run Omnipose with.
@@ -232,90 +224,6 @@ public class OmniposeRunner implements AutoCloseable
 	}
 
 	/**
-	 * Copies the labels output to the specified image.
-	 *
-	 * @param <R>
-	 *            the pixel type of the output label image.
-	 * @param outputLabels
-	 *            the image to copy the labels to.
-	 */
-	public < R extends IntegerType< R > & NativeType< R > > void getOutputLabels( final RandomAccessibleInterval< R > outputLabels )
-	{
-		requireProcessed();
-		try ( final ShmImg< ? > shm = outputShm( LABELS ) )
-		{
-			checkDims( LABELS, shm, outputLabels );
-			copyShm( shm, outputLabels );
-		}
-		catch ( final Exception e )
-		{
-			throw new RuntimeException( e );
-		}
-	}
-
-	/**
-	 * Returns the labels output as a new image of the type specified in
-	 * {@link #setInput(RandomAccessibleInterval, AxisInfo, IntegerType)}.
-	 */
-	public < R extends IntegerType< R > & NativeType< R > > Img< R > getOutputLabels()
-	{
-		requireProcessed();
-		@SuppressWarnings( "unchecked" )
-		final R type = ( R ) labelType.copy();
-		final Img< R > outputLabels = Util
-				.getArrayOrCellImgFactory( labelDimensions, type )
-				.create( labelDimensions );
-
-		getOutputLabels( outputLabels );
-		return outputLabels;
-	}
-
-	/**
-	 * Copies the flows output to the specified image.
-	 *
-	 * @param outputFlows
-	 *            the image to copy the flows to.
-	 * @throws IllegalStateException
-	 *             if the flows were not computed.
-	 */
-	public void getOutputFlows( final RandomAccessibleInterval< UnsignedByteType > outputFlows )
-	{
-		requireProcessed();
-		try ( final ShmImg< ? > shm = outputShm( FLOWS ) )
-		{
-			checkDims( FLOWS, shm, outputFlows );
-			copyShm( shm, outputFlows );
-		}
-		catch ( final Exception e )
-		{
-			throw new RuntimeException( e );
-		}
-	}
-
-	/**
-	 * Returns the flows output as a new image.
-	 *
-	 * @throws IllegalStateException
-	 *             if the flows were not computed.
-	 */
-	public Img< UnsignedByteType > getOutputFlows()
-	{
-		requireProcessed();
-		try ( final ShmImg< ? > shm = outputShm( FLOWS ) )
-		{
-			final Img< UnsignedByteType > outputFlows = Util
-					.getArrayOrCellImgFactory( shm, new UnsignedByteType() )
-					.create( shm );
-			copyShm( shm, outputFlows );
-			return outputFlows;
-		}
-		catch ( final Exception e )
-		{
-			throw new RuntimeException( e );
-		}
-	}
-
-	/**
 	 * Returns an {@link OmniposeOutput} with the labels and, if computed, the
 	 * flows.
 	 * <p>
@@ -329,8 +237,7 @@ public class OmniposeRunner implements AutoCloseable
 	{
 		requireProcessed();
 		final RandomAccessibleInterval< R > outputLabels = zeroCopy( LABELS );
-		final RandomAccessibleInterval< UnsignedByteType > outputFlows =
-				hasOutput( FLOWS ) ? zeroCopy( FLOWS ) : null;
+		final RandomAccessibleInterval< UnsignedByteType > outputFlows = hasOutput( FLOWS ) ? zeroCopy( FLOWS ) : null;
 
 		final AxisInfo axesLabels = axisInfo.removeChannelDim();
 		final AxisInfo axesFlows = outputFlows == null
@@ -415,22 +322,6 @@ public class OmniposeRunner implements AutoCloseable
 		return ShmImg.copyOf( input );
 	}
 
-	@SuppressWarnings( "unchecked" )
-	private static < T extends NativeType< T > > void copyShm( final ShmImg< ? > source, final RandomAccessibleInterval< T > destination )
-	{
-		ImgUtil.copy( ( ShmImg< T > ) source, destination );
-	}
-
-	private static void checkDims( final String name, final ShmImg< ? > source, final RandomAccessibleInterval< ? > destination )
-	{
-		if ( !Intervals.equalDimensions( ( Dimensions ) source, ( Dimensions ) destination ) )
-			throw new IllegalArgumentException(
-					"Destination for '" + name + "' has dimensions "
-							+ Intervals.toString( destination )
-							+ " but Omnipose returned dimensions "
-							+ Intervals.toString( source ) );
-	}
-
 	private void requireProcessed()
 	{
 		if ( !processed )
@@ -448,23 +339,6 @@ public class OmniposeRunner implements AutoCloseable
 		if ( type instanceof UnsignedLongType )
 			return "uint64";
 		return "uint16";
-	}
-
-	private static Dimensions outputLabelDimensions( final Dimensions input, final AxisInfo axisInfo )
-	{
-		final long[] dims = input.dimensionsAsLongArray();
-
-		if ( axisInfo.C() < 0 )
-			return new FinalDimensions( dims );
-
-		final long[] result = new long[ dims.length - 1 ];
-
-		int j = 0;
-		for ( int d = 0; d < dims.length; d++ )
-			if ( d != axisInfo.C() )
-				result[ j++ ] = dims[ d ];
-
-		return new FinalDimensions( result );
 	}
 
 	static String getTorchInstallSuffix( final String torchVersion )

@@ -13,6 +13,7 @@ import net.imglib2.appose.util.AxisInfo;
 import net.imglib2.img.Img;
 import net.imglib2.img.array.ArrayImgs;
 import net.imglib2.img.display.imagej.ImageJFunctions;
+import net.imglib2.util.Intervals;
 import net.imglib2.loops.LoopBuilder;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.RealType;
@@ -94,9 +95,10 @@ public class DemoPersistence
 			System.out.println( "------------------------------------" );
 			runner.setInput( img1, inputAxes, outputType );
 			runner.run( params2 );
-			// Can I read it?
-			final Img< UnsignedLongType > output1 = ArrayImgs.unsignedLongs( img1.dimensionsAsLongArray() );
-			runner.getOutputLabels( output1 );
+			// Can I read it? Yes: the output is a zero-copy view of managed
+			// shared memory, typed as requested.
+			final OmniposeOutput< UnsignedLongType > out1 = runner.getOutput();
+			System.out.println( "Output labels dimensions: " + Intervals.toString( out1.labels ) );
 
 			System.out.println();
 			System.out.println( "------------------------------------" );
@@ -104,9 +106,8 @@ public class DemoPersistence
 			System.out.println( "------------------------------------" );
 			runner.setInput( img2, inputAxes, outputType );
 			runner.run( params2 );
-			// Can I read it?
-			final Img< UnsignedLongType > output2 = ArrayImgs.unsignedLongs( img2.dimensionsAsLongArray() );
-			runner.getOutputLabels( output2 );
+			final OmniposeOutput< UnsignedLongType > out2 = runner.getOutput();
+			System.out.println( "Output labels dimensions: " + Intervals.toString( out2.labels ) );
 
 			System.out.println();
 			final FloatType inputType = new FloatType();
@@ -119,8 +120,8 @@ public class DemoPersistence
 					.forEachPixel( ( i, o ) -> o.set( i.getRealFloat() ) );
 			runner.setInput( img3, inputAxes, outputType );
 			runner.run( params2 );
-			// Reuse the previous output image to read the new output.
-			runner.getOutputLabels( output2 );
+			final OmniposeOutput< UnsignedLongType > out3 = runner.getOutput();
+			System.out.println( "Output labels dimensions: " + Intervals.toString( out3.labels ) );
 		}
 	}
 }

@@ -1,19 +1,18 @@
 package net.imglib2.omnipose;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.DoubleConsumer;
 
 import org.apposed.appose.BuildException;
 import org.apposed.appose.TaskException;
 
-import net.imglib2.FinalDimensions;
 import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.appose.util.AxisInfo;
-import net.imglib2.img.Img;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.IntegerType;
 import net.imglib2.type.numeric.RealType;
 import net.imglib2.type.numeric.integer.UnsignedByteType;
-import net.imglib2.util.Util;
 import net.imglib2.view.Views;
 
 /**
@@ -21,6 +20,16 @@ import net.imglib2.view.Views;
  * series sequentially, and report progress.
  * <p>
  * This exists because normally we cannot send a XYZT or XYCZT image to Python.
+ * Each time-point is sent to Omnipose as a separate task, and the results are
+ * stacked back in a single image: {@link Views#stack} over the per-time-point
+ * outputs. No pixel data is copied: the output of this method is a view over
+ * the managed shared-memory regions returned by the tasks, which stay valid
+ * while the returned {@link OmniposeOutput} is referenced.
+ * <p>
+ * Caveat: {@link Views#stack} stacks the time axis last, regardless of its
+ * position in the input image. This is the expected order for XY(T) and
+ * XYC(T)Z(T) images, but not for exotic axis orders.
+ * <p>
  * This class must be considered a WIP, as normally I should find a way to
  * generalize it so that it can handle any runner, not just OmniposeRunner.
  *
@@ -48,23 +57,12 @@ public class OmniposeRunnerWrapper
 		if ( axisInfo.T() < 0 )
 			throw new IllegalArgumentException( "This wrapper process timepoints sequentially, so the input must have a time axis." );
 
-		// Prepare output holders -> labels
-		final long[] labelDims = removeAxisDim( input.dimensionsAsLongArray(), axisInfo.C() );
-		final Img< R > outputLabels = Util.getArrayOrCellImgFactory( new FinalDimensions( labelDims ), outputType ).create( labelDims );
 		final AxisInfo axisInfoLabels = axisInfo.removeChannelDim();
-
-		// Prepare output holders -> flows
-		final Img< UnsignedByteType > outputFlows;
 		final AxisInfo axisInfoFlows = axisInfoLabels.insertChannelDim( 2 );
-		if ( params.computeFlows )
-		{
-			final long[] fdims = addAxisDim( labelDims, 2, 3l );
-			outputFlows = Util.getArrayOrCellImgFactory( new FinalDimensions( fdims ), new UnsignedByteType() ).create( fdims );
-		}
-		else
-		{
-			outputFlows = null;
-		}
+
+		final List< RandomAccessibleInterval< R > > labelsSlices = new ArrayList<>();
+		final List< RandomAccessibleInterval< UnsignedByteType > > flowsSlices =
+				params.computeFlows ? new ArrayList<>() : null;
 
 		final long nT = axisInfo.nTimePoints( input );
 		final AxisInfo axisInfoNoT = axisInfo.removeTimeDim();
@@ -74,46 +72,18 @@ public class OmniposeRunnerWrapper
 			runner.setInput( inputT, axisInfoNoT, outputType );
 			runner.run( params );
 
-			// Labels output reslice.
-			runner.getOutputLabels( Views.hyperSlice( outputLabels, axisInfoLabels.T(), t ) );
-
-			// Flows output reslice.
+			final OmniposeOutput< R > output = runner.getOutput();
+			labelsSlices.add( output.labels );
 			if ( params.computeFlows )
-				runner.getOutputFlows( Views.hyperSlice( outputFlows, axisInfoFlows.T(), t ) );
+				flowsSlices.add( output.flows );
 
 			progressListener.accept( ( double ) ( t + 1 ) / nT );
 		}
 
-		return new OmniposeOutput< R >( outputLabels, axisInfoLabels, outputFlows, axisInfoFlows );
-	}
-
-	private static long[] addAxisDim( final long[] dims, final int d, final long size )
-	{
-		if ( d < 0 )
-			return dims;
-
-		final long[] out = new long[ dims.length + 1 ];
-		for ( int i = 0, j = 0; i < out.length; i++ )
-		{
-			if ( i == d )
-				out[ i ] = size;
-			else
-				out[ i ] = dims[ j++ ];
-		}
-		return out;
-	}
-
-	private static long[] removeAxisDim( final long[] dims, final int d )
-	{
-		if ( d < 0 )
-			return dims;
-
-		final long[] out = new long[ dims.length - 1 ];
-		for ( int i = 0, j = 0; i < dims.length; i++ )
-		{
-			if ( i != d )
-				out[ j++ ] = dims[ i ];
-		}
-		return out;
+		return new OmniposeOutput<>(
+				Views.stack( labelsSlices ),
+				axisInfoLabels,
+				params.computeFlows ? Views.stack( flowsSlices ) : null,
+				params.computeFlows ? axisInfoFlows : null );
 	}
 }

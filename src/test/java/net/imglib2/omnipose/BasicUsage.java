@@ -173,21 +173,22 @@ public class BasicUsage
 				runner.run( params );
 				System.out.println( String.format( "Omnipose run time: %.2f seconds", ( System.currentTimeMillis() - startTime ) / 1000. ) );
 
-				// Copy the output to a new image.
+				// Retrieve the output: zero copy. It is a view of managed
+				// shared memory; it stays valid while referenced, even after
+				// the runner is closed below.
 				startTime = System.currentTimeMillis();
-				final RandomAccessibleInterval< UnsignedShortType > outputLabels = ArrayImgs.unsignedShorts( input.dimensionsAsLongArray() );
-				runner.getOutputLabels( outputLabels );
-				System.out.println( String.format( "Output copy to a new image time: %.2f seconds", ( System.currentTimeMillis() - startTime ) / 1000. ) );
-				outputImages.add( outputLabels );
+				final OmniposeOutput< UnsignedShortType > output = runner.getOutput();
+				outputImages.add( output.labels );
+				System.out.println( String.format( "Output retrieval time: %.2f seconds", ( System.currentTimeMillis() - startTime ) / 1000. ) );
 			}
 
 			startTime = System.currentTimeMillis();
 		}
 		System.out.println( String.format( "Closing shared resources time: %.2f seconds", ( System.currentTimeMillis() - startTime ) / 1000. ) );
 
-		// At this point the runner and the tmp shared memory images are
-		// closed and cleaned up, and you can safely exit or do other things
-		// with the output images.
+		// At this point the runner is closed and its worker released. The
+		// output images are views of managed shared memory: they remain valid
+		// while they are referenced, and are freed once they are not.
 	}
 
 }
