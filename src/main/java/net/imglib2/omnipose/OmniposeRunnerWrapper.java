@@ -2,6 +2,7 @@ package net.imglib2.omnipose;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.DoubleConsumer;
 
 import org.apposed.appose.BuildException;
@@ -30,6 +31,11 @@ import net.imglib2.view.Views;
  * position in the input image. This is the expected order for XY(T) and
  * XYC(T)Z(T) images, but not for exotic axis orders.
  * <p>
+ * Cancellation: if a cancel check is supplied, it is polled before each
+ * time point. When it trips, the loop stops and the output collected so far
+ * is returned (or null if no time point completed). The in-flight time
+ * point always runs to completion.
+ * <p>
  * This class must be considered a WIP, as normally I should find a way to
  * generalize it so that it can handle any runner, not just OmniposeRunner.
  *
@@ -42,10 +48,18 @@ public class OmniposeRunnerWrapper
 
 	private final DoubleConsumer progressListener;
 
+	private final BooleanSupplier cancelCheck;
+
 	public OmniposeRunnerWrapper( final OmniposeRunner runner, final DoubleConsumer progressListener )
+	{
+		this( runner, progressListener, null );
+	}
+
+	public OmniposeRunnerWrapper( final OmniposeRunner runner, final DoubleConsumer progressListener, final BooleanSupplier cancelCheck )
 	{
 		this.runner = runner;
 		this.progressListener = progressListener;
+		this.cancelCheck = cancelCheck;
 	}
 
 	public < T extends RealType< T > & NativeType< T >, R extends IntegerType< R > & NativeType< R > > OmniposeOutput< R > run(
@@ -69,6 +83,9 @@ public class OmniposeRunnerWrapper
 		final AxisInfo axisInfoNoT = axisInfo.removeTimeDim();
 		for ( long t = 0; t < nT; t++ )
 		{
+			if ( cancelCheck != null && cancelCheck.getAsBoolean() )
+				break; // Canceled: return the output collected so far.
+
 			final RandomAccessibleInterval< T > inputT = Views.hyperSlice( input, axisInfo.T(), t );
 			runner.setInput( inputT, axisInfoNoT, outputType );
 			runner.run( params );
@@ -81,6 +98,9 @@ public class OmniposeRunnerWrapper
 
 			progressListener.accept( ( double ) ( t + 1 ) / nT );
 		}
+
+		if ( labelsSlices.isEmpty() )
+			return null; // Canceled before any time point completed.
 
 		return new OmniposeOutput<>(
 				Views.stack( labelsSlices ),
