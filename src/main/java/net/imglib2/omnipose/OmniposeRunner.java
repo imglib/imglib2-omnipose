@@ -326,11 +326,15 @@ public class OmniposeRunner implements AutoCloseable
 				? null
 				: axesLabels.insertChannelDim( 2 );
 
+		final Object count = lastTask.outputs.get( "n_objects" );
+		final long nObjects = count instanceof Number ? ( ( Number ) count ).longValue() : -1;
+
 		return new OmniposeOutput<>(
 				outputLabels,
 				axesLabels,
 				outputFlows,
-				axesFlows );
+				axesFlows,
+				nObjects );
 	}
 
 	/**

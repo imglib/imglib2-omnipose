@@ -39,9 +39,6 @@ def run_omnipose(
 
     # This is the model that was previously initialized in the omnipose_init script.
     previously_initialized_model = globals().get("previous_model_name", None)
-    task.update(
-        message=f"Omnipose: Previously initialized model: {previously_initialized_model}, requested model: {selected_model}"
-    )
 
     # Do we have a model already initialized in globals?
     model: OmniModel | None = globals().get("model", None)
@@ -51,18 +48,16 @@ def run_omnipose(
         previously_initialized_model is not None
         and previously_initialized_model != selected_model
     ):
-        task.update(
-            message=f"Omnipose: Model {previously_initialized_model} already initialized, but the requested model is {selected_model}. Reinitializing the model."
-        )
         model = None  # Force reinitialization
 
-    if model is None:
-        ## Now model should be initialize with omnipose_init script but it does not, do initialization here
+    # The name of the model whose reuse we already announced in a previous
+    # task, to avoid repeating the message for every time point.
+    announced_model = globals().get("announced_model", None)
 
+    if model is None:
+        model_name = selected_model if selected_model else custom_model
         start_time = time.time()
-        task.update(
-            message=f"Omnipose (device={device}): deploy model {selected_model if selected_model else custom_model}",
-        )
+        task.update(message=f"Loading model {model_name}")
 
         model = models.OmniModel(
             model_type=selected_model,
@@ -70,16 +65,17 @@ def run_omnipose(
             gpu=kwargs.get("use_gpu", False),
             device=kwargs.get("device", None),
         )
-        end_time = time.time()
         task.update(
-            message=f"Omnipose: Model initialized in {end_time - start_time:.2f} s."
+            message=f"Model {model_name} loaded in {time.time() - start_time:.2f} s."
         )
         task.export(model=model)
         task.export(
             previous_model_name=selected_model if selected_model else custom_model
         )
-    else:
-        task.update(message="Omnipose: Model already initialized, reusing it.")
+        task.export(announced_model=model_name)
+    elif announced_model != previously_initialized_model:
+        task.update(message=f"Model {previously_initialized_model} already loaded.")
+        task.export(announced_model=previously_initialized_model)
 
     # Check if we need to pre-process the dimensions of the image
     channel_axis = kwargs.get("channel_axis", None)
@@ -97,41 +93,45 @@ def run_omnipose(
     # If we don't do that the image are resized like crazy, and the eval crashes.
     rescale_factor = 1.0
 
-    result = model.eval(
-        img,
-        channels=kwargs.get("channels", [0, 0]),
-        diameter=kwargs.get("diameter", 30),
-        do_3D=do_3D,
-        anisotropy=kwargs.get("anisotropy", 1.0),
-        stitch_threshold=stitch_threshold,
-        z_axis=z_axis,
-        channel_axis=channel_axis,
-        resample=kwargs.get("resample", True),
-        rescale_factor=rescale_factor,
-        normalize=kwargs.get("normalize", True),
-        flow_threshold=kwargs.get("flow_threshold", 0.4),
-        mask_threshold=kwargs.get("mask_threshold", 0.0),
-        min_size=kwargs.get("min_size", 15),
-        niter=kwargs.get("niter", None),
-        tile_overlap=kwargs.get("tile_overlap", 0.1),
-    )
+    # eval() does not expose per-tile progress callbacks, so we send progress
+    # messages from a background thread while it runs. Task messages can be
+    # sent from multiple threads (they are serialized by the worker lock).
+    if appose_mode:
+        import threading
+
+        heartbeat_stop = threading.Event()
+        heartbeat_start = time.time()
+
+        def heartbeat() -> None:
+            while not heartbeat_stop.wait(1.0):
+                elapsed = time.time() - heartbeat_start
+                task.update(message=f"Segmenting... {elapsed:.0f} s")
+
+        threading.Thread(target=heartbeat, daemon=True).start()
+
+    try:
+        result = model.eval(
+            img,
+            channels=kwargs.get("channels", [0, 0]),
+            diameter=kwargs.get("diameter", 30),
+            do_3D=do_3D,
+            anisotropy=kwargs.get("anisotropy", 1.0),
+            stitch_threshold=stitch_threshold,
+            z_axis=z_axis,
+            channel_axis=channel_axis,
+            resample=kwargs.get("resample", True),
+            rescale_factor=rescale_factor,
+            normalize=kwargs.get("normalize", True),
+            flow_threshold=kwargs.get("flow_threshold", 0.4),
+            mask_threshold=kwargs.get("mask_threshold", 0.0),
+            min_size=kwargs.get("min_size", 15),
+            niter=kwargs.get("niter", None),
+            tile_overlap=kwargs.get("tile_overlap", 0.1),
+        )
+    finally:
+        if appose_mode:
+            heartbeat_stop.set()
     return result
-
-
-def describe(obj, name="obj", indent=0):
-    pad = " " * indent
-    if isinstance(obj, np.ndarray):
-        task.update(
-            message=f"{pad}{name}: ndarray, shape={obj.shape}, dtype={obj.dtype}"
-        )
-    elif isinstance(obj, (list, tuple)):
-        task.update(message=f"{pad}{name}: {type(obj).__name__}, len={len(obj)}")
-        for i, item in enumerate(obj):
-            describe(item, f"{name}[{i}]", indent + 2)
-    else:
-        task.update(
-            message=f"{pad}{name}: {type(obj).__name__}, value={repr(obj)[:120]}"
-        )
 
 
 ###############################################################################
@@ -177,8 +177,6 @@ if appose_mode:
     else:
         channels = manage_channels_index(cell_channel_index, nuclei_channel_index)
     anisotropy = anisotropy if anisotropy > 0 else None
-
-    task.update(message=f"Omnipose: Input image shape: ({input_image.shape})")
 else:
     test_file = "testImg_XYT.tif"
     time_axis = 0
@@ -205,9 +203,12 @@ else:
     use_gpu = False
 
 use_gpu, device = get_torch_device(use_gpu)
-import os
-task.update(message=f"Omnipose: worker pid={os.getpid()}")
-task.update(message=f"Start Omnipose (device={device})")
+
+# Only announce the start once per worker session, to avoid repeating the
+# message for every task of a time series.
+if globals().get("announced_start", None) != device:
+    task.update(message=f"Start Omnipose (device={device})")
+    task.export(announced_start=device)
 
 start_time = time.time()
 result = run_omnipose(
@@ -235,22 +236,16 @@ result = run_omnipose(
     },
 )
 end_time = time.time()
-task.update(message=f"Omnipose: Prediction completed in {end_time - start_time:.2f} s.")
 
 # Massage outputs
 masks = result.masks
+n_objects = int(np.max(masks)) if masks.size else 0
 
 if compute_flows:
     # Take the result.flows list and extract the tgb ndarray field, and concatenate them on a new axis.
     flows = np.stack([flow.rgb for flow in result.flows], axis=0)
-    task.update(
-        message=f"Omnipose: Returning results (after flip: labels shape={masks.shape}, flows shape={flows.shape if compute_flows else 'N/A'})"
-    )
     # Move the last axis (C axis) to before Y and X. There might other dims before.
     flows = np.moveaxis(flows, -1, -3) if compute_flows else None
-
-# task.update(
-#     message=f"Omnipose: Returning results (after flip: labels shape={masks.shape}, flows shape={flows.shape if compute_flows else 'N/A'})")
 
 if appose_mode:
     # Return the outputs. With the Appose chunky branch, numpy arrays are
@@ -260,6 +255,8 @@ if appose_mode:
     task.outputs["labels"] = np.squeeze(masks).astype(label_dtype)
     if compute_flows:
         task.outputs["flows"] = np.squeeze(flows)
+    # Let the calling process report the object count in its final message.
+    task.outputs["n_objects"] = n_objects
 else:
     save_path = os.path.join(sample_folder, test_file.replace(".tif", "_masks.tif"))
     io.imsave(save_path, masks.astype(np.uint16))
@@ -267,4 +264,6 @@ else:
         save_path = os.path.join(sample_folder, test_file.replace(".tif", "_flows.tif"))
         io.imsave(save_path, flows[0].astype(np.float32))
 
-task.update(message="Omnipose: Processing completed")
+task.update(
+    message=f"Segmentation done in {end_time - start_time:.2f} s, {n_objects} objects found."
+)

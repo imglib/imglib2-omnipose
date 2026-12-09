@@ -41,16 +41,25 @@ public class OmniposeOutput< T extends IntegerType< T > & NativeType< T > >
 	 */
 	public final AxisInfo axesFlows;
 
+	/**
+	 * The number of objects found in the labels, as reported by the Python
+	 * script. Can be -1 if it is unknown (e.g. the script did not report it).
+	 * For the wrapper (one output per time point), this is the sum over time
+	 * points.
+	 */
+	public final long nObjects;
+
 	public OmniposeOutput( final RandomAccessibleInterval< T > labels, final AxisInfo axesLabels )
 	{
-		this( labels, axesLabels, null, null );
+		this( labels, axesLabels, null, null, -1 );
 	}
 
-	public OmniposeOutput( final RandomAccessibleInterval< T > labels, final AxisInfo axesLabels, final RandomAccessibleInterval< UnsignedByteType > flows, final AxisInfo axesFlows )
+	public OmniposeOutput( final RandomAccessibleInterval< T > labels, final AxisInfo axesLabels, final RandomAccessibleInterval< UnsignedByteType > flows, final AxisInfo axesFlows, final long nObjects )
 	{
 		this.labels = labels;
 		this.axesLabels = axesLabels;
 		this.flows = flows;
 		this.axesFlows = axesFlows;
+		this.nObjects = nObjects;
 	}
 }

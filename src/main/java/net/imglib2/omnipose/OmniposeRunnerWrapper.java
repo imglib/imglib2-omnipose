@@ -63,6 +63,7 @@ public class OmniposeRunnerWrapper
 		final List< RandomAccessibleInterval< R > > labelsSlices = new ArrayList<>();
 		final List< RandomAccessibleInterval< UnsignedByteType > > flowsSlices =
 				params.computeFlows ? new ArrayList<>() : null;
+		long nObjectsTotal = 0;
 
 		final long nT = axisInfo.nTimePoints( input );
 		final AxisInfo axisInfoNoT = axisInfo.removeTimeDim();
@@ -76,6 +77,7 @@ public class OmniposeRunnerWrapper
 			labelsSlices.add( output.labels );
 			if ( params.computeFlows )
 				flowsSlices.add( output.flows );
+			nObjectsTotal += output.nObjects >= 0 ? output.nObjects : 0;
 
 			progressListener.accept( ( double ) ( t + 1 ) / nT );
 		}
@@ -84,6 +86,7 @@ public class OmniposeRunnerWrapper
 				Views.stack( labelsSlices ),
 				axisInfoLabels,
 				params.computeFlows ? Views.stack( flowsSlices ) : null,
-				params.computeFlows ? axisInfoFlows : null );
+				params.computeFlows ? axisInfoFlows : null,
+				nObjectsTotal );
 	}
 }
