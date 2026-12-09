@@ -12,12 +12,16 @@ import org.apposed.appose.TaskException;
 
 import ij.IJ;
 import ij.ImagePlus;
+import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.appose.util.AxisInfo;
 import net.imglib2.img.Img;
 import net.imglib2.img.display.imagej.ImageJFunctions;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.RealType;
 import net.imglib2.type.numeric.integer.UnsignedShortType;
+import net.imglib2.view.Views;
+
+import java.util.Collections;
 
 /**
  * Measure that we actually reuse the env AND the worker across multiple runs.
@@ -91,12 +95,20 @@ public class RunnerLifecycleBenchmark
 	};
 
 	/**
+	 * Builds an XYT image that repeats the given XY image {@code nT} times.
+	 */
+	private static < T extends RealType< T > & NativeType< T > > RandomAccessibleInterval< T > makeXyt( final RandomAccessibleInterval< T > img, final int nT )
+	{
+		return Views.stack( Collections.nCopies( nT, img ) );
+	}
+
+	/**
 	 * One simulated plugin session: create the runner (dialog opened), init,
 	 * setInput, run (preview), and close (dialog dismissed).
 	 */
 	private static < T extends RealType< T > & NativeType< T > > void session(
 			final String name,
-			final Img< T > img,
+			final RandomAccessibleInterval< T > img,
 			final OmniposeParameters params ) throws BuildException, IOException, InterruptedException, TaskException
 	{
 		mark( name + ": create" );
@@ -135,6 +147,34 @@ public class RunnerLifecycleBenchmark
 		session( "SESSION 1 (first dialog)", img, params );
 		session( "SESSION 2 (second dialog)", img, params );
 		session( "SESSION 3 (third dialog)", img, params );
+
+		// Compare the two ways of processing a time series: one task for the
+		// whole stack (Python fakes the time axis as Z), or one task per
+		// time point (what the plugin does, to get a predictable progress
+		// bar). The price of the second one is what we want to know.
+		final int nT = 5;
+		final RandomAccessibleInterval< T > xyt = makeXyt( img, nT );
+
+		mark( "XYT single task" );
+		{
+			final OmniposeRunner runner = OmniposeRunner.create( buildListener, taskListener, params.torchVersion );
+			final long start = System.nanoTime();
+			runner.setInput( xyt, AxisInfo.XYT );
+			runner.run( params );
+			log( String.format( "XYT single-task total: %.2f s", ( System.nanoTime() - start ) / 1e9 ) );
+			runner.close();
+		}
+
+		mark( "XYT per time point" );
+		{
+			final OmniposeRunner runner = OmniposeRunner.create( buildListener, taskListener, params.torchVersion );
+			final OmniposeRunnerWrapper wrapper = new OmniposeRunnerWrapper( runner, d -> {} );
+			final long start = System.nanoTime();
+			final OmniposeOutput< UnsignedShortType > out = wrapper.run( xyt, AxisInfo.XYT, new UnsignedShortType(), params );
+			log( String.format( "XYT per-time-point total: %.2f s", ( System.nanoTime() - start ) / 1e9 ) );
+			log( "Output: " + out.labels );
+			runner.close();
+		}
 
 		mark( "SUMMARY" );
 		System.out.println( "\nFull event timeline (deltas):" );
