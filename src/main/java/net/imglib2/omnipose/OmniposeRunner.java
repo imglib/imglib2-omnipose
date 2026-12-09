@@ -31,6 +31,7 @@ import net.imglib2.type.numeric.integer.UnsignedByteType;
 import net.imglib2.type.numeric.integer.UnsignedIntType;
 import net.imglib2.type.numeric.integer.UnsignedLongType;
 import net.imglib2.type.numeric.integer.UnsignedShortType;
+import net.imglib2.util.ImgUtil;
 import net.imglib2.util.Intervals;
 
 /**
@@ -306,8 +307,8 @@ public class OmniposeRunner implements AutoCloseable
 
 	/**
 	 * Returns an existing shared-memory buffer if its pixel type and
-	 * dimensions match the input, otherwise a new one; then copies the input
-	 * into it.
+	 * dimensions match the input, copying the input into it; otherwise a new
+	 * one with the input copied in.
 	 */
 	@SuppressWarnings( "unchecked" )
 	private static < T extends NativeType< T > > ShmImg< T > ensureShm( final ShmImg< ? > existing, final RandomAccessibleInterval< T > input )
@@ -315,7 +316,11 @@ public class OmniposeRunner implements AutoCloseable
 		if ( existing != null
 				&& existing.getType().getClass().equals( input.randomAccess().get().getClass() )
 				&& Intervals.equalDimensions( ( Dimensions ) existing, ( Dimensions ) input ) )
+		{
+			// Reuse the buffer, but we must refresh its content.
+			ImgUtil.copy( input, ( ShmImg< T > ) existing );
 			return ( ShmImg< T > ) existing;
+		}
 
 		if ( existing != null )
 			existing.close();
