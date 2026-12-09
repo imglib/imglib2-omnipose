@@ -6,6 +6,11 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import org.apache.commons.io.IOUtils;
@@ -39,7 +44,10 @@ import net.imglib2.util.Intervals;
  * The runner uses a {@link ResidentWorker}: the worker process stays alive
  * across runs, so the Omnipose model loaded by the Python script is reused. The
  * underlying {@link LazyEnvironment} is shared by all runners of this JVM, and
- * built only once per environment.
+ * built only once per environment; the worker process itself is shared by all
+ * runners of this JVM, staying alive across runners so that imports and the
+ * deployed model survive closing and reopening e.g. a plugin dialog, until
+ * it sits idle for a few minutes.
  * <p>
  * The input image is copied to a {@link ShmImg} buffer (or used as is if it is
  * already one), which is passed directly in the Appose task inputs; the
@@ -65,9 +73,56 @@ public class OmniposeRunner implements AutoCloseable
 	/** Shared environments, keyed by the pixi sub-environment to activate. */
 	private static final Map< String, LazyEnvironment > ENVIRONMENTS = new ConcurrentHashMap<>();
 
+	/**
+	 * How long a worker with no borrower stays alive after the last runner
+	 * closes, keeping the torch imports and deployed model warm for the next
+	 * use. Afterwards the process is released and its memory freed.
+	 */
+	private static final long IDLE_TIMEOUT_MINUTES = 5;
+
+	/** The scheduler firing the idle releases of shared workers. */
+	private static final ScheduledExecutorService IDLE_SCHEDULER = Executors.newSingleThreadScheduledExecutor( r -> {
+		final Thread thread = new Thread( r, "Omnipose-Worker-Idle" );
+		thread.setDaemon( true );
+		return thread;
+	} );
+
+	/**
+	 * Shared workers, keyed by the pixi sub-environment. Each runner borrows the
+	 * worker for its lifetime; the worker process stays alive while borrowed,
+	 * and for {@link #IDLE_TIMEOUT_MINUTES} after the last borrower closes, so
+	 * that the torch imports and the deployed model survive closing a plugin
+	 * dialog. Afterwards it is released, freeing its memory.
+	 */
+	private static final Map< String, SharedWorker > WORKERS = new ConcurrentHashMap<>();
+
+	private static final class SharedWorker
+	{
+		final ResidentWorker worker;
+
+		int refs;
+
+		ScheduledFuture< ? > idleTask;
+
+		SharedWorker( final ResidentWorker worker )
+		{
+			this.worker = worker;
+		}
+	}
+
 	private final ResidentWorker worker;
 
+	private final LazyEnvironment environment;
+
+	private final String envName;
+
+	/** Makes {@link #close} idempotent. */
+	private final AtomicBoolean closed = new AtomicBoolean( false );
+
 	private final Consumer< TaskEvent > taskListener;
+
+	/** The build listener registered on the shared environment by create(). */
+	private final BuildListener buildListener;
 
 	private String runScript;
 
@@ -98,9 +153,12 @@ public class OmniposeRunner implements AutoCloseable
 	 */
 	private Object inputSource;
 
-	private OmniposeRunner( final ResidentWorker worker, final Consumer< TaskEvent > taskListener )
+	private OmniposeRunner( final ResidentWorker worker, final LazyEnvironment environment, final String envName, final BuildListener buildListener, final Consumer< TaskEvent > taskListener )
 	{
 		this.worker = worker;
+		this.environment = environment;
+		this.envName = envName;
+		this.buildListener = buildListener;
 		this.taskListener = taskListener;
 	}
 
@@ -278,7 +336,9 @@ public class OmniposeRunner implements AutoCloseable
 	/**
 	 * Creates a runner that selects the environment feature matching the
 	 * current operating system and CUDA availability. Runners of this JVM share
-	 * the underlying environment, which is built on first use.
+	 * the underlying environment, which is built on first use, and the worker
+	 * process: it is started on first use and released when it has had no
+	 * borrower for {@value #IDLE_TIMEOUT_MINUTES} minutes.
 	 *
 	 * @param taskListener
 	 *            the listener receiving the events of each task run by this
@@ -298,14 +358,21 @@ public class OmniposeRunner implements AutoCloseable
 		final String pixiToml = IOUtils.toString( OmniposeRunner.class.getResource( "pixi.toml" ), StandardCharsets.UTF_8 );
 		final String utilScript = IOUtils.toString( OmniposeRunner.class.getResource( "omnipose_utils.py" ), StandardCharsets.UTF_8 );
 
-		final LazyEnvironment environment = ENVIRONMENTS.computeIfAbsent( envName, name -> {
-			final LazyEnvironment env = new LazyEnvironment( ENVIRONMENT_NAME, Appose.pixi().content( pixiToml ), name );
-			env.addBuildListener( buildListener );
-			return env;
-		} );
+		final LazyEnvironment environment = ENVIRONMENTS.computeIfAbsent( envName, name -> new LazyEnvironment( ENVIRONMENT_NAME, Appose.pixi().content( pixiToml ), name ) );
+		environment.addBuildListener( buildListener );
 
-		final ResidentWorker worker = new ResidentWorker( environment, e -> e.python().init( utilScript ) );
-		return new OmniposeRunner( worker, taskListener );
+		final SharedWorker sharedWorker;
+		synchronized ( WORKERS )
+		{
+			sharedWorker = WORKERS.computeIfAbsent( envName, name -> new SharedWorker( new ResidentWorker( environment, e -> e.python().init( utilScript ) ) ) );
+			if ( sharedWorker.idleTask != null )
+			{
+				sharedWorker.idleTask.cancel( false );
+				sharedWorker.idleTask = null;
+			}
+			sharedWorker.refs++;
+		}
+		return new OmniposeRunner( sharedWorker.worker, environment, envName, buildListener, taskListener );
 	}
 
 	private boolean hasOutput( final String name )
@@ -415,6 +482,9 @@ public class OmniposeRunner implements AutoCloseable
 	@Override
 	public void close()
 	{
+		if ( !closed.compareAndSet( false, true ) )
+			return;
+
 		if ( inputOwned && inputImg != null )
 		{
 			inputImg.close();
@@ -422,6 +492,28 @@ public class OmniposeRunner implements AutoCloseable
 		}
 		inputOwned = false;
 		inputSource = null;
-		worker.close();
+
+		environment.removeBuildListener( buildListener );
+		synchronized ( WORKERS )
+		{
+			final SharedWorker shared = WORKERS.get( envName );
+			if ( shared != null && shared.worker == worker && --shared.refs <= 0 )
+				shared.idleTask = IDLE_SCHEDULER.schedule( () -> releaseIfIdle( envName, shared ), IDLE_TIMEOUT_MINUTES, TimeUnit.MINUTES );
+		}
+	}
+
+	/**
+	 * Releases the worker of an idle {@link SharedWorker}, unless a new runner
+	 * borrowed it again in the meantime.
+	 */
+	private static void releaseIfIdle( final String envName, final SharedWorker shared )
+	{
+		synchronized ( WORKERS )
+		{
+			if ( WORKERS.get( envName ) != shared || shared.refs > 0 )
+				return;
+			WORKERS.remove( envName );
+			shared.worker.release();
+		}
 	}
 }
