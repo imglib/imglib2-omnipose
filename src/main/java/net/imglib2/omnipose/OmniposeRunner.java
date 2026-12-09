@@ -89,6 +89,13 @@ public class OmniposeRunner implements AutoCloseable
 
 	private NativeType< ? > labelType;
 
+	/**
+	 * The last input image passed to {@link #setInput}, kept by reference so
+	 * that we can detect passing the same image again and skip copying it
+	 * into the shared-memory buffer.
+	 */
+	private Object inputSource;
+
 	private OmniposeRunner( final ResidentWorker worker, final Consumer< TaskEvent > taskListener )
 	{
 		this.worker = worker;
@@ -122,6 +129,11 @@ public class OmniposeRunner implements AutoCloseable
 	 * Sets the input image, and records the desired pixel type for the labels
 	 * output. If the input is a {@link ShmImg}, it is used as is, without
 	 * copy, and it will not be closed by this runner.
+	 * <p>
+	 * Optimization: if the same image instance is passed again after a
+	 * previous call, it is assumed to be unchanged, and the copy to the
+	 * shared-memory buffer is skipped. If you mutate an image between calls,
+	 * pass a fresh copy or a new view instance instead.
 	 *
 	 * @param <T>
 	 *            the pixel type of the input image.
@@ -142,6 +154,15 @@ public class OmniposeRunner implements AutoCloseable
 
 		this.axisInfo = axisInfo;
 		this.labelType = outputType.copy();
+
+		if ( input == inputSource )
+		{
+			// Same image as last time: the shared-memory buffer already
+			// holds its pixels. Do not copy them again.
+			processed = false;
+			return;
+		}
+		inputSource = input;
 
 		if ( input instanceof ShmImg< ? > )
 		{
@@ -412,6 +433,7 @@ public class OmniposeRunner implements AutoCloseable
 			inputImg = null;
 		}
 		inputOwned = false;
+		inputSource = null;
 		worker.close();
 	}
 }
