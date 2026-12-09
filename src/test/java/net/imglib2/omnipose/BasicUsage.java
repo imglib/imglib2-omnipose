@@ -3,20 +3,22 @@ package net.imglib2.omnipose;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.apposed.appose.BuildException;
+import org.apposed.appose.BuildListener;
+import org.apposed.appose.TaskEvent;
 import org.apposed.appose.TaskException;
+import org.apposed.appose.util.TaskListeners;
 
 import ij.IJ;
 import ij.ImageJ;
 import ij.ImagePlus;
 import net.imglib2.RandomAccessibleInterval;
+import net.imglib2.appose.util.AxisInfo;
 import net.imglib2.img.Img;
 import net.imglib2.img.array.ArrayImgs;
 import net.imglib2.img.display.imagej.ImageJFunctions;
-import org.apposed.appose.TaskEvent;
-import java.util.function.Consumer;
-import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.RealType;
 import net.imglib2.type.numeric.integer.UnsignedByteType;
@@ -60,6 +62,7 @@ public class BasicUsage
 				inputAxes,
 				new UnsignedIntType(),
 				params,
+				BuildListener.STD,
 				listener );
 
 		@SuppressWarnings( "unused" )
@@ -100,7 +103,7 @@ public class BasicUsage
 				.torchVersion( "cpu" )
 				.build();
 
-		final OmniposeOutput< UnsignedShortType > output = Omnipose.omnipose( input, inputAxes, params, listener );
+		final OmniposeOutput< UnsignedShortType > output = Omnipose.omnipose( input, inputAxes, params, BuildListener.STD, listener );
 
 		final RandomAccessibleInterval< UnsignedShortType > labels = output.labels;
 		final RandomAccessibleInterval< UnsignedByteType > flows = output.flows;
@@ -142,7 +145,7 @@ public class BasicUsage
 		// images are and the Omnipose runner are properly closed and cleaned up
 		// after use.
 
-		final OmniposeRunner runner = OmniposeRunner.create( TaskListeners.VOID, params.torchVersion );
+		final OmniposeRunner runner = OmniposeRunner.create( BuildListener.STD, TaskListeners.VOID, params.torchVersion );
 
 		try (runner)
 		{

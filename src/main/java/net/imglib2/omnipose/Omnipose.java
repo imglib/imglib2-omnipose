@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.function.Consumer;
 
 import org.apposed.appose.BuildException;
+import org.apposed.appose.BuildListener;
 import org.apposed.appose.TaskEvent;
 import org.apposed.appose.TaskException;
 
@@ -39,6 +40,8 @@ public class Omnipose
 	 *            labels in one image is larger than 65k).
 	 * @param params
 	 *            the parameters to run Omnipose with.
+	 * @param buildListener
+	 *            the listener to receive environment build events.
 	 * @param listener
 	 *            the consumer receiving the events of each task run by this
 	 *            call.
@@ -61,18 +64,20 @@ public class Omnipose
 			final AxisInfo axisInfo,
 			final R outputType,
 			final OmniposeParameters params,
+			final BuildListener buildListener,
 			final Consumer< TaskEvent > listener ) throws BuildException, IOException, InterruptedException, TaskException
 	{
-		return run( img, axisInfo, outputType, params, listener );
+		return run( img, axisInfo, outputType, params, buildListener, listener );
 	}
 
 	public static < T extends RealType< T > & NativeType< T > > OmniposeOutput< UnsignedShortType > omnipose(
 			final RandomAccessibleInterval< T > img,
 			final AxisInfo axisInfo,
 			final OmniposeParameters params,
+			final BuildListener buildListener,
 			final Consumer< TaskEvent > listener ) throws BuildException, IOException, InterruptedException, TaskException
 	{
-		return omnipose( img, axisInfo, new UnsignedShortType(), params, listener );
+		return omnipose( img, axisInfo, new UnsignedShortType(), params, buildListener, listener );
 	}
 
 	/**
@@ -96,6 +101,7 @@ public class Omnipose
 			final AxisInfo axisInfo,
 			final R outputType,
 			final OmniposeParameters params,
+			final BuildListener buildListener,
 			final Consumer< TaskEvent > listener ) throws BuildException, IOException, InterruptedException, TaskException
 	{
 		if ( axisInfo.X() != 0 || axisInfo.Y() != 1 )
@@ -105,7 +111,7 @@ public class Omnipose
 		final long nt = axisInfo.nTimePoints( input );
 		final long nz = axisInfo.nZ( input );
 
-		try (OmniposeRunner runner = OmniposeRunner.create( listener, params.torchVersion ))
+		try (OmniposeRunner runner = OmniposeRunner.create( buildListener, listener, params.torchVersion ))
 		{
 			runner.init();
 			if ( nt > 1 && nz > 1 )

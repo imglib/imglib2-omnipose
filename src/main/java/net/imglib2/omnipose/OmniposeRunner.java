@@ -24,8 +24,8 @@ import net.imglib2.Dimensions;
 import net.imglib2.FinalDimensions;
 import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.appose.ShmImg;
+import net.imglib2.appose.util.AxisInfo;
 import net.imglib2.img.Img;
-import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.IntegerType;
 import net.imglib2.type.numeric.RealType;
@@ -69,31 +69,6 @@ public class OmniposeRunner implements AutoCloseable
 
 	/** Shared environments, keyed by the pixi sub-environment to activate. */
 	private static final Map< String, LazyEnvironment > ENVIRONMENTS = new ConcurrentHashMap<>();
-
-	/** Build listener writing to the standard streams. */
-	private static final BuildListener STDOUT_BUILD_LISTENER = new BuildListener()
-	{
-		@Override
-		public void buildOutput( final String envName, final String text )
-		{
-			System.out.println( text );
-		}
-
-		@Override
-		public void buildError( final String envName, final String text )
-		{
-			System.err.println( text );
-		}
-
-		@Override
-		public void buildProgress( final String envName, final String title, final long current, final long maximum )
-		{
-			if ( maximum > 0 )
-				System.out.println( String.format( "%s - %s: %.1f%%", envName, title, 100. * current / maximum ) );
-			else if ( title != null && !title.isEmpty() )
-				System.out.println( envName + " - " + title );
-		}
-	};
 
 	private final ResidentWorker worker;
 
@@ -383,7 +358,10 @@ public class OmniposeRunner implements AutoCloseable
 	 * @throws IOException
 	 *             if reading the environment specification or scripts fails.
 	 */
-	public static OmniposeRunner create( final Consumer< TaskEvent > taskListener, final String torchVersion ) throws IOException
+	public static OmniposeRunner create(
+			final BuildListener buildListener,
+			final Consumer< TaskEvent > taskListener,
+			final String torchVersion ) throws IOException
 	{
 		final String envName = "omnipose-" + getTorchInstallSuffix( torchVersion );
 		final String pixiToml = IOUtils.toString( OmniposeRunner.class.getResource( "pixi.toml" ), StandardCharsets.UTF_8 );
@@ -392,7 +370,7 @@ public class OmniposeRunner implements AutoCloseable
 		final LazyEnvironment environment = ENVIRONMENTS.computeIfAbsent( envName, name ->
 		{
 			final LazyEnvironment env = new LazyEnvironment( ENVIRONMENT_NAME, Appose.pixi().content( pixiToml ), name );
-			env.addBuildListener( STDOUT_BUILD_LISTENER );
+			env.addBuildListener( buildListener );
 			return env;
 		} );
 

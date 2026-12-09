@@ -3,15 +3,17 @@ package net.imglib2.omnipose;
 import java.io.IOException;
 
 import org.apposed.appose.BuildException;
+import org.apposed.appose.BuildListener;
 import org.apposed.appose.TaskException;
+import org.apposed.appose.util.TaskListeners;
 
 import ij.IJ;
 import ij.ImagePlus;
+import net.imglib2.appose.util.AxisInfo;
 import net.imglib2.img.Img;
 import net.imglib2.img.array.ArrayImgs;
 import net.imglib2.img.display.imagej.ImageJFunctions;
 import net.imglib2.loops.LoopBuilder;
-import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.RealType;
 import net.imglib2.type.numeric.integer.UnsignedLongType;
@@ -48,6 +50,7 @@ public class DemoPersistence
 
 		try (
 				final OmniposeRunner runner = OmniposeRunner.create(
+						BuildListener.STD,
 						TaskListeners.STD,
 						params1.torchVersion );)
 		{
