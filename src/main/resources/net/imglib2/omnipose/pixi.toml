@@ -5,7 +5,11 @@ authors = ["Jean-Yves Tinevez", "Kevin Cutler"]
 
 channels = ["conda-forge"]
 name = "omnipose-appose"
-platforms = ["osx-arm64", "win-64", "linux-64"]
+platforms = [
+	{ name = "my-osx-arm64", subdir = "osx-arm64", macos = "15.0" },
+	"win-64",
+	"linux-64",
+]
 version = "0.1.0"
 
 [dependencies]
@@ -82,9 +86,6 @@ torchvision = { version = ">=0.24,<0.26", index = "https://download.pytorch.org/
 [feature.cu130.target.osx-arm64.pypi-dependencies]
 torch = { version = ">=2.9,<2.11" }
 torchvision = { version = ">=0.24,<0.26" }
-
-[system-requirements]
-macos = "15.0"
 
 [environments]
 default = { features = ["cu126"] }
