@@ -22,14 +22,13 @@ import org.apposed.appose.TaskException;
 
 import net.imglib2.Dimensions;
 import net.imglib2.RandomAccessibleInterval;
+import net.imglib2.appose.DTypes;
 import net.imglib2.appose.ShmImg;
 import net.imglib2.appose.util.AxisInfo;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.IntegerType;
 import net.imglib2.type.numeric.RealType;
 import net.imglib2.type.numeric.integer.UnsignedByteType;
-import net.imglib2.type.numeric.integer.UnsignedIntType;
-import net.imglib2.type.numeric.integer.UnsignedLongType;
 import net.imglib2.type.numeric.integer.UnsignedShortType;
 import net.imglib2.util.ImgUtil;
 import net.imglib2.util.Intervals;
@@ -38,12 +37,12 @@ import net.imglib2.util.Intervals;
  * Runs Omnipose through Appose, exchanging images as shared-memory buffers.
  * <p>
  * The runner uses a {@link ResidentWorker}: the worker process stays alive
- * across runs, so the Omnipose model loaded by the Python script is reused.
- * The underlying {@link LazyEnvironment} is shared by all runners of this
- * JVM, and built only once per environment.
+ * across runs, so the Omnipose model loaded by the Python script is reused. The
+ * underlying {@link LazyEnvironment} is shared by all runners of this JVM, and
+ * built only once per environment.
  * <p>
- * The input image is copied to a {@link ShmImg} buffer (or used as is if it
- * is already one), which is passed directly in the Appose task inputs; the
+ * The input image is copied to a {@link ShmImg} buffer (or used as is if it is
+ * already one), which is passed directly in the Appose task inputs; the
  * imglib2-appose {@code ImgLib2Codec} sends it as an NDArray without extra
  * copies. The Python worker returns its outputs as managed shared-memory
  * NDArrays, which this class wraps in {@link ShmImg}.
@@ -58,9 +57,8 @@ public class OmniposeRunner implements AutoCloseable
 	private static final String FLOWS = "flows";
 
 	/**
-	 * Name of the pixi environment directory, shared by all the torch
-	 * variants. Builds are serialized across runners thanks to
-	 * {@link LazyEnvironment}.
+	 * Name of the pixi environment directory, shared by all the torch variants.
+	 * Builds are serialized across runners thanks to {@link LazyEnvironment}.
 	 */
 	private static final String ENVIRONMENT_NAME = "omnipose-appose";
 
@@ -80,19 +78,23 @@ public class OmniposeRunner implements AutoCloseable
 	private ShmImg< ? > inputImg;
 
 	/**
-	 * Whether {@link #inputImg} was allocated by this runner and must be
-	 * closed with it. If false, the image was borrowed from the caller.
+	 * Whether {@link #inputImg} was allocated by this runner and must be closed
+	 * with it. If false, the image was borrowed from the caller.
 	 */
 	private boolean inputOwned = false;
 
 	private AxisInfo axisInfo;
 
-	private NativeType< ? > labelType;
+	/**
+	 * The dtype label for the output labels, as expected by the Python script
+	 * (e.g. "uint16"), derived from the output type requested in setInput.
+	 */
+	private String labelDType;
 
 	/**
 	 * The last input image passed to {@link #setInput}, kept by reference so
-	 * that we can detect passing the same image again and skip copying it
-	 * into the shared-memory buffer.
+	 * that we can detect passing the same image again and skip copying it into
+	 * the shared-memory buffer.
 	 */
 	private Object inputSource;
 
@@ -104,8 +106,8 @@ public class OmniposeRunner implements AutoCloseable
 
 	/**
 	 * Initializes the runner: builds the Python environment if needed and
-	 * starts the worker. Optional: {@link #run} starts the worker on first
-	 * use anyway.
+	 * starts the worker. Optional: {@link #run} starts the worker on first use
+	 * anyway.
 	 *
 	 * @throws BuildException
 	 *             if installing and building the Python environment fails.
@@ -127,13 +129,13 @@ public class OmniposeRunner implements AutoCloseable
 
 	/**
 	 * Sets the input image, and records the desired pixel type for the labels
-	 * output. If the input is a {@link ShmImg}, it is used as is, without
-	 * copy, and it will not be closed by this runner.
+	 * output. If the input is a {@link ShmImg}, it is used as is, without copy,
+	 * and it will not be closed by this runner.
 	 * <p>
-	 * Optimization: if the same image instance is passed again after a
-	 * previous call, it is assumed to be unchanged, and the copy to the
-	 * shared-memory buffer is skipped. If you mutate an image between calls,
-	 * pass a fresh copy or a new view instance instead.
+	 * Optimization: if the same image instance is passed again after a previous
+	 * call, it is assumed to be unchanged, and the copy to the shared-memory
+	 * buffer is skipped. If you mutate an image between calls, pass a fresh
+	 * copy or a new view instance instead.
 	 *
 	 * @param <T>
 	 *            the pixel type of the input image.
@@ -153,7 +155,7 @@ public class OmniposeRunner implements AutoCloseable
 		Objects.requireNonNull( outputType, "outputType" );
 
 		this.axisInfo = axisInfo;
-		this.labelType = outputType.copy();
+		this.labelDType = DTypes.dtype( outputType ).label();
 
 		if ( input == inputSource )
 		{
@@ -206,9 +208,10 @@ public class OmniposeRunner implements AutoCloseable
 		final Map< String, Object > map = new LinkedHashMap<>( params.toApposeMap( axisInfo ) );
 		// The input image, and the requested labels pixel type.
 		map.put( INPUT, inputImg );
-		map.put( "output_dtype", toPythonDType( labelType ) );
+		map.put( "output_dtype", labelDType );
 
-		// Serialize runs on this worker, so that the model state stays consistent.
+		// Serialize runs on this worker, so that the model state stays
+		// consistent.
 		worker.exclusive().lock();
 		try
 		{
@@ -249,11 +252,10 @@ public class OmniposeRunner implements AutoCloseable
 	 * Returns an {@link OmniposeOutput} with the labels and, if computed, the
 	 * flows.
 	 * <p>
-	 * The returned images wrap the managed shared-memory arrays returned by
-	 * the Python task: no pixel data is copied. They remain valid as long as
-	 * they are referenced, and the pixel type of the labels is the one
-	 * specified in {@link #setInput(RandomAccessibleInterval, AxisInfo,
-	 * IntegerType)}.
+	 * The returned images wrap the managed shared-memory arrays returned by the
+	 * Python task: no pixel data is copied. They remain valid as long as they
+	 * are referenced, and the pixel type of the labels is the one specified in
+	 * {@link #setInput(RandomAccessibleInterval, AxisInfo, IntegerType)}.
 	 */
 	public < R extends IntegerType< R > & NativeType< R > > OmniposeOutput< R > getOutput()
 	{
@@ -275,8 +277,8 @@ public class OmniposeRunner implements AutoCloseable
 
 	/**
 	 * Creates a runner that selects the environment feature matching the
-	 * current operating system and CUDA availability. Runners of this JVM
-	 * share the underlying environment, which is built on first use.
+	 * current operating system and CUDA availability. Runners of this JVM share
+	 * the underlying environment, which is built on first use.
 	 *
 	 * @param taskListener
 	 *            the listener receiving the events of each task run by this
@@ -296,8 +298,7 @@ public class OmniposeRunner implements AutoCloseable
 		final String pixiToml = IOUtils.toString( OmniposeRunner.class.getResource( "pixi.toml" ), StandardCharsets.UTF_8 );
 		final String utilScript = IOUtils.toString( OmniposeRunner.class.getResource( "omnipose_utils.py" ), StandardCharsets.UTF_8 );
 
-		final LazyEnvironment environment = ENVIRONMENTS.computeIfAbsent( envName, name ->
-		{
+		final LazyEnvironment environment = ENVIRONMENTS.computeIfAbsent( envName, name -> {
 			final LazyEnvironment env = new LazyEnvironment( ENVIRONMENT_NAME, Appose.pixi().content( pixiToml ), name );
 			env.addBuildListener( buildListener );
 			return env;
@@ -327,9 +328,9 @@ public class OmniposeRunner implements AutoCloseable
 	}
 
 	/**
-	 * Returns an existing shared-memory buffer if its pixel type and
-	 * dimensions match the input, copying the input into it; otherwise a new
-	 * one with the input copied in.
+	 * Returns an existing shared-memory buffer if its pixel type and dimensions
+	 * match the input, copying the input into it; otherwise a new one with the
+	 * input copied in.
 	 */
 	@SuppressWarnings( "unchecked" )
 	private static < T extends NativeType< T > > ShmImg< T > ensureShm( final ShmImg< ? > existing, final RandomAccessibleInterval< T > input )
@@ -352,19 +353,6 @@ public class OmniposeRunner implements AutoCloseable
 	{
 		if ( !processed )
 			throw new IllegalStateException( "The task has not been run yet. Please execute run() first." );
-	}
-
-	private static String toPythonDType( final NativeType< ? > type )
-	{
-		if ( type instanceof UnsignedByteType )
-			return "uint8";
-		if ( type instanceof UnsignedShortType )
-			return "uint16";
-		if ( type instanceof UnsignedIntType )
-			return "uint32";
-		if ( type instanceof UnsignedLongType )
-			return "uint64";
-		return "uint16";
 	}
 
 	static String getTorchInstallSuffix( final String torchVersion )
@@ -421,8 +409,8 @@ public class OmniposeRunner implements AutoCloseable
 	}
 
 	/**
-	 * Releases the worker process of this runner. The environment stays
-	 * built, and will be reused by other runners of this JVM.
+	 * Releases the worker process of this runner. The environment stays built,
+	 * and will be reused by other runners of this JVM.
 	 */
 	@Override
 	public void close()
