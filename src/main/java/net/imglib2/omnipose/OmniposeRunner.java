@@ -74,15 +74,10 @@ public class OmniposeRunner implements AutoCloseable
 
 	private final ResidentWorker worker;
 
-	private final LazyEnvironment environment;
-
 	/** Makes {@link #close} idempotent. */
 	private final AtomicBoolean closed = new AtomicBoolean( false );
 
 	private final Consumer< TaskEvent > taskListener;
-
-	/** The build listener registered on the shared environment by create(). */
-	private final BuildListener buildListener;
 
 	private String runScript;
 
@@ -113,12 +108,10 @@ public class OmniposeRunner implements AutoCloseable
 	 */
 	private Object inputSource;
 
-	private OmniposeRunner( final SharedWorkerPool.Lease lease, final LazyEnvironment environment, final BuildListener buildListener, final Consumer< TaskEvent > taskListener )
+	private OmniposeRunner( final SharedWorkerPool.Lease lease, final Consumer< TaskEvent > taskListener )
 	{
 		this.lease = lease;
 		this.worker = lease.worker();
-		this.environment = environment;
-		this.buildListener = buildListener;
 		this.taskListener = taskListener;
 	}
 
@@ -323,10 +316,9 @@ public class OmniposeRunner implements AutoCloseable
 		final String utilScript = IOUtils.toString( OmniposeRunner.class.getResource( "omnipose_utils.py" ), StandardCharsets.UTF_8 );
 
 		final LazyEnvironment environment = POOL.environment( envName, () -> new LazyEnvironment( ENVIRONMENT_NAME, Appose.pixi().content( pixiToml ), envName ) );
-		environment.addBuildListener( buildListener );
 
-		final SharedWorkerPool.Lease lease = POOL.borrow( envName, environment, e -> e.python().init( utilScript ) );
-		return new OmniposeRunner( lease, environment, buildListener, taskListener );
+		final SharedWorkerPool.Lease lease = POOL.borrow( envName, environment, e -> e.python().init( utilScript ), buildListener );
+		return new OmniposeRunner( lease, taskListener );
 	}
 
 	private boolean hasOutput( final String name )
@@ -449,7 +441,6 @@ public class OmniposeRunner implements AutoCloseable
 		inputOwned = false;
 		inputSource = null;
 
-		environment.removeBuildListener( buildListener );
 		lease.close();
 	}
 }
