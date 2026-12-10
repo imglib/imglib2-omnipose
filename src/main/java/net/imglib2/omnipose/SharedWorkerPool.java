@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import org.apposed.appose.BuildListener;
 import org.apposed.appose.Environment;
 import org.apposed.appose.LazyEnvironment;
 import org.apposed.appose.ResidentWorker;
@@ -37,7 +38,8 @@ public class SharedWorkerPool
 	/**
 	 * A borrow of a shared worker, as returned by {@link #borrow}. Close it
 	 * when done: the pool then decides whether the underlying process may
-	 * actually be released, based on the refcount and the idle timeout.
+	 * actually be released, based on the refcount and the idle timeout, and
+	 * unregisters the build listener that came with the borrow.
 	 */
 	public static final class Lease implements AutoCloseable
 	{
@@ -47,11 +49,14 @@ public class SharedWorkerPool
 
 		private final ResidentWorker worker;
 
-		Lease( final SharedWorkerPool pool, final String name, final ResidentWorker worker )
+		private final BuildListener buildListener;
+
+		Lease( final SharedWorkerPool pool, final String name, final ResidentWorker worker, final BuildListener buildListener )
 		{
 			this.pool = pool;
 			this.name = name;
 			this.worker = worker;
+			this.buildListener = buildListener;
 		}
 
 		/** The borrowed worker. */
@@ -63,7 +68,7 @@ public class SharedWorkerPool
 		@Override
 		public void close()
 		{
-			pool.release( name, worker );
+			pool.release( name, worker, buildListener );
 		}
 	}
 
@@ -113,12 +118,17 @@ public class SharedWorkerPool
 	/**
 	 * Borrows the worker registered under the given name, creating it with the
 	 * given launcher if this is the first use. Any pending idle release of the
-	 * worker is canceled, and its refcount is incremented.
+	 * worker is canceled, and its refcount is incremented. The given build
+	 * listener (may be null) is registered on the environment, so that it
+	 * receives the events of a build this borrow may trigger; it is
+	 * unregistered again by {@link Lease#close}.
 	 */
-	public Lease borrow( final String name, final LazyEnvironment environment, final Function< Environment, Service > launcher )
+	public Lease borrow( final String name, final LazyEnvironment environment, final Function< Environment, Service > launcher, final BuildListener buildListener )
 	{
 		synchronized ( workers )
 		{
+			if ( buildListener != null )
+				environment.addBuildListener( buildListener );
 			final SharedWorker shared = workers.computeIfAbsent( name, k -> new SharedWorker( new ResidentWorker( environment, launcher ) ) );
 			if ( shared.idleTask != null )
 			{
@@ -126,18 +136,25 @@ public class SharedWorkerPool
 				shared.idleTask = null;
 			}
 			shared.refs++;
-			return new Lease( this, name, shared.worker );
+			return new Lease( this, name, shared.worker, buildListener );
 		}
 	}
 
 	/**
-	 * Releases one borrow of the worker registered under the given name. When
-	 * the refcount reaches zero, an idle release is scheduled after
+	 * Releases one borrow of the worker registered under the given name,
+	 * unregistering the build listener that came with the borrow. When the
+	 * refcount reaches zero, an idle release is scheduled after
 	 * {@link #idleTimeoutMinutes}: the worker is then removed from the pool and
 	 * its process released, unless a new borrower took it in the meantime.
 	 */
-	public void release( final String name, final ResidentWorker worker )
+	public void release( final String name, final ResidentWorker worker, final BuildListener buildListener )
 	{
+		if ( buildListener != null )
+		{
+			final LazyEnvironment environment = environments.get( name );
+			if ( environment != null )
+				environment.removeBuildListener( buildListener );
+		}
 		synchronized ( workers )
 		{
 			final SharedWorker shared = workers.get( name );
