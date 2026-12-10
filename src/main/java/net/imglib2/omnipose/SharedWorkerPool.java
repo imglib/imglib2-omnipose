@@ -1,0 +1,163 @@
+package net.imglib2.omnipose;
+
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+import org.apposed.appose.Environment;
+import org.apposed.appose.LazyEnvironment;
+import org.apposed.appose.ResidentWorker;
+import org.apposed.appose.Service;
+
+/**
+ * Shares environments and resident workers.
+ */
+public class SharedWorkerPool
+{
+
+	private static final class SharedWorker
+	{
+		final ResidentWorker worker;
+
+		int refs;
+
+		ScheduledFuture< ? > idleTask;
+
+		SharedWorker( final ResidentWorker worker )
+		{
+			this.worker = worker;
+		}
+	}
+
+	/**
+	 * A borrow of a shared worker, as returned by {@link #borrow}. Close it
+	 * when done: the pool then decides whether the underlying process may
+	 * actually be released, based on the refcount and the idle timeout.
+	 */
+	public static final class Lease implements AutoCloseable
+	{
+		private final SharedWorkerPool pool;
+
+		private final String name;
+
+		private final ResidentWorker worker;
+
+		Lease( final SharedWorkerPool pool, final String name, final ResidentWorker worker )
+		{
+			this.pool = pool;
+			this.name = name;
+			this.worker = worker;
+		}
+
+		/** The borrowed worker. */
+		public ResidentWorker worker()
+		{
+			return worker;
+		}
+
+		@Override
+		public void close()
+		{
+			pool.release( name, worker );
+		}
+	}
+
+	private static final SharedWorkerPool SHARED = new SharedWorkerPool( 5 );
+
+	private final long idleTimeoutMinutes;
+
+	/** Evicter of the idle shared workers. */
+	private final ScheduledExecutorService idleScheduler;
+
+	/** Shared environments, keyed by their logical name. */
+	private final Map< String, LazyEnvironment > environments = new ConcurrentHashMap<>();
+
+	/** Shared workers, keyed by their logical name. */
+	private final Map< String, SharedWorker > workers = new ConcurrentHashMap<>();
+
+	private SharedWorkerPool( final long idleTimeoutMinutes )
+	{
+		this.idleTimeoutMinutes = idleTimeoutMinutes;
+		this.idleScheduler = Executors.newSingleThreadScheduledExecutor( r -> {
+			final Thread thread = new Thread( r, "appose-worker-idle" );
+			thread.setDaemon( true );
+			return thread;
+		} );
+	}
+
+	/**
+	 * Returns the pool shared by all consumers of this JVM, with an idle
+	 * timeout of 5 minutes.
+	 */
+	public static SharedWorkerPool shared()
+	{
+		return SHARED;
+	}
+
+	/**
+	 * Returns the environment registered under the given name, creating it with
+	 * the factory if this is the first use. Environments are kept for the
+	 * lifetime of the pool: they are cheap once built, and a new consumer
+	 * reusing the same name shares the same built environment.
+	 */
+	public LazyEnvironment environment( final String name, final Supplier< LazyEnvironment > factory )
+	{
+		return environments.computeIfAbsent( name, k -> factory.get() );
+	}
+
+	/**
+	 * Borrows the worker registered under the given name, creating it with the
+	 * given launcher if this is the first use. Any pending idle release of the
+	 * worker is canceled, and its refcount is incremented.
+	 */
+	public Lease borrow( final String name, final LazyEnvironment environment, final Function< Environment, Service > launcher )
+	{
+		synchronized ( workers )
+		{
+			final SharedWorker shared = workers.computeIfAbsent( name, k -> new SharedWorker( new ResidentWorker( environment, launcher ) ) );
+			if ( shared.idleTask != null )
+			{
+				shared.idleTask.cancel( false );
+				shared.idleTask = null;
+			}
+			shared.refs++;
+			return new Lease( this, name, shared.worker );
+		}
+	}
+
+	/**
+	 * Releases one borrow of the worker registered under the given name. When
+	 * the refcount reaches zero, an idle release is scheduled after
+	 * {@link #idleTimeoutMinutes}: the worker is then removed from the pool and
+	 * its process released, unless a new borrower took it in the meantime.
+	 */
+	public void release( final String name, final ResidentWorker worker )
+	{
+		synchronized ( workers )
+		{
+			final SharedWorker shared = workers.get( name );
+			if ( shared != null && shared.worker == worker && --shared.refs <= 0 )
+				shared.idleTask = idleScheduler.schedule( () -> releaseIfIdle( name, shared ), idleTimeoutMinutes, TimeUnit.MINUTES );
+		}
+	}
+
+	/**
+	 * Releases the worker of an idle {@link SharedWorker}, unless a new
+	 * borrower took it in the meantime.
+	 */
+	private void releaseIfIdle( final String name, final SharedWorker shared )
+	{
+		synchronized ( workers )
+		{
+			if ( workers.get( name ) != shared || shared.refs > 0 )
+				return;
+			workers.remove( name );
+			shared.worker.release();
+		}
+	}
+}
