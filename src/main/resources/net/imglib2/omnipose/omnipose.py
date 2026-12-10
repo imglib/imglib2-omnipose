@@ -159,7 +159,11 @@ else:
 
 # load arguments and input from Appose task
 if appose_mode:
-    input_image = globals()["input"].ndarray()
+    input_image = globals()["input"]
+    if hasattr(input_image, "ndarray"):
+        # A non-managed NDArray proxy: unwrap it. Managed arrays arrive
+        # directly as NumPy arrays sharing the memory in place.
+        input_image = input_image.ndarray()
 
     cell_channel_index: int | None = globals()["chan1"]
     nuclei_channel_index: int | None = globals()["chan2"]

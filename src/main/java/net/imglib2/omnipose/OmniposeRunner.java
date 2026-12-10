@@ -32,6 +32,7 @@ import net.imglib2.type.numeric.integer.UnsignedByteType;
 import net.imglib2.type.numeric.integer.UnsignedShortType;
 import net.imglib2.util.ImgUtil;
 import net.imglib2.util.Intervals;
+import net.imglib2.util.Util;
 
 /**
  * Runs Omnipose through Appose, exchanging images as shared-memory buffers.
@@ -85,13 +86,13 @@ public class OmniposeRunner implements AutoCloseable
 
 	private Task lastTask;
 
-	private ShmImg< ? > inputImg;
-
 	/**
-	 * Whether {@link #inputImg} was allocated by this runner and must be closed
-	 * with it. If false, the image was borrowed from the caller.
+	 * The managed shared-memory buffer holding the input pixels. If the input
+	 * passed to {@link #setInput} was itself a {@link ShmImg}, this is that
+	 * image, used as is. Managed buffers are freed once no process uses them
+	 * anymore, which includes when this runner becomes unreachable.
 	 */
-	private boolean inputOwned = false;
+	private ShmImg< ? > inputImg;
 
 	private AxisInfo axisInfo;
 
@@ -180,15 +181,11 @@ public class OmniposeRunner implements AutoCloseable
 		if ( input instanceof ShmImg< ? > )
 		{
 			// Already a shared-memory image: pass it as is, without copying.
-			if ( inputOwned && inputImg != input )
-				inputImg.close();
 			inputImg = ( ShmImg< ? > ) input;
-			inputOwned = false;
 		}
 		else
 		{
 			inputImg = ensureShm( inputImg, input );
-			inputOwned = true;
 		}
 		processed = false;
 	}
@@ -341,9 +338,11 @@ public class OmniposeRunner implements AutoCloseable
 	}
 
 	/**
-	 * Returns an existing shared-memory buffer if its pixel type and dimensions
-	 * match the input, copying the input into it; otherwise a new one with the
-	 * input copied in.
+	 * Returns an existing managed shared-memory buffer if its pixel type and
+	 * dimensions match the input, copying the input into it; otherwise a new
+	 * managed one with the input copied in. Managed buffers are shared in
+	 * place with the worker, and freed once this process no longer references
+	 * them.
 	 */
 	@SuppressWarnings( "unchecked" )
 	private static < T extends NativeType< T > > ShmImg< T > ensureShm( final ShmImg< ? > existing, final RandomAccessibleInterval< T > input )
@@ -357,9 +356,9 @@ public class OmniposeRunner implements AutoCloseable
 			return ( ShmImg< T > ) existing;
 		}
 
-		if ( existing != null )
-			existing.close();
-		return ShmImg.copyOf( input );
+		final ShmImg< T > shm = ShmImg.managed( input.randomAccess().get(), Util.long2int( input.dimensionsAsLongArray() ) );
+		ImgUtil.copy( input, shm );
+		return shm;
 	}
 
 	private void requireProcessed()
@@ -422,25 +421,18 @@ public class OmniposeRunner implements AutoCloseable
 	}
 
 	/**
-	 * Releases the borrow of the worker process. The environment stays built,
-	 * and will be reused by other runners of this JVM; the worker process
-	 * stays alive until its refcount reaches zero and it has been idle for a
-	 * few minutes, then it is released.
+	 * Releases the borrow of the worker process. The input buffer, if this
+	 * runner allocated one, is a managed shared-memory image: it is freed once
+	 * no process uses it anymore, including when this runner becomes
+	 * unreachable. The environment stays built, and will be reused by other
+	 * runners of this JVM; the worker process stays alive until its refcount
+	 * reaches zero and it has been idle for a few minutes, then it is released.
 	 */
 	@Override
 	public void close()
 	{
 		if ( !closed.compareAndSet( false, true ) )
 			return;
-
-		if ( inputOwned && inputImg != null )
-		{
-			inputImg.close();
-			inputImg = null;
-		}
-		inputOwned = false;
-		inputSource = null;
-
 		lease.close();
 	}
 }
