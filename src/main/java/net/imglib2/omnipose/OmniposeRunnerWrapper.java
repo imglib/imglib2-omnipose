@@ -27,17 +27,16 @@ import net.imglib2.view.Views;
  * the managed shared-memory regions returned by the tasks, which stay valid
  * while the returned {@link OmniposeOutput} is referenced.
  * <p>
- * Caveat: {@link Views#stack} stacks the time axis last, regardless of its
- * position in the input image. This is the expected order for XY(T) and
- * XYC(T)Z(T) images, but not for exotic axis orders.
+ * Warning: Since {@link Views#stack} always stacks the time axis last, the
+ * input is first permuted into a canonical view with the time axis last. This
+ * allows us dealing with non-IJ orders such as XYTZ. The flows output keeps the
+ * XYCT order that Omnipose uses for its own outputs, regardless of the input
+ * order.
  * <p>
- * Cancellation: if a cancel check is supplied, it is polled before each
- * time point. When it trips, the loop stops and the output collected so far
- * is returned (or null if no time point completed). The in-flight time
- * point always runs to completion.
- * <p>
- * This class must be considered a WIP, as normally I should find a way to
- * generalize it so that it can handle any runner, not just OmniposeRunner.
+ * Cancellation: if a cancel check is supplied, it is polled before each time
+ * point. When it trips, the loop stops and the output collected so far is
+ * returned (or null if no time point completed). The in-flight time point
+ * always runs to completion.
  *
  * @author Jean-Yves Tinevez
  */
@@ -68,25 +67,35 @@ public class OmniposeRunnerWrapper
 			final R outputType,
 			final OmniposeParameters params ) throws InterruptedException, TaskException, BuildException
 	{
-		if ( axisInfo.T() < 0 )
+		if ( axisInfo.t() < 0 )
 			throw new IllegalArgumentException( "This wrapper process timepoints sequentially, so the input must have a time axis." );
 
+		// Canonicalize the input so that the time axis is last.
+		final int nDims = input.numDimensions();
+		final boolean permuted = axisInfo.t() != nDims - 1;
+		final RandomAccessibleInterval< T > inputCanon = permuted
+				? Views.permute( input, axisInfo.t(), nDims - 1 )
+				: input;
+		final AxisInfo axisInfoCanon = permuted
+				? axisInfo.permute( axisInfo.t(), nDims - 1 )
+				: axisInfo;
+
 		final AxisInfo axisInfoLabels = axisInfo.removeChannelDim();
-		final AxisInfo axisInfoFlows = axisInfoLabels.insertChannelDim( 2 );
+		final AxisInfo axisInfoFlows = axisInfoCanon.removeChannelDim().insertChannelDim( 2 );
 
 		final List< RandomAccessibleInterval< R > > labelsSlices = new ArrayList<>();
 		final List< RandomAccessibleInterval< UnsignedByteType > > flowsSlices =
 				params.computeFlows ? new ArrayList<>() : null;
 		long nObjectsTotal = 0;
 
-		final long nT = axisInfo.nTimePoints( input );
-		final AxisInfo axisInfoNoT = axisInfo.removeTimeDim();
+		final long nT = axisInfoCanon.nTimePoints( inputCanon );
+		final AxisInfo axisInfoNoT = axisInfoCanon.removeTimeDim();
 		for ( long t = 0; t < nT; t++ )
 		{
 			if ( cancelCheck != null && cancelCheck.getAsBoolean() )
 				break; // Canceled: return the output collected so far.
 
-			final RandomAccessibleInterval< T > inputT = Views.hyperSlice( input, axisInfo.T(), t );
+			final RandomAccessibleInterval< T > inputT = Views.hyperSlice( inputCanon, axisInfoCanon.t(), t );
 			runner.setInput( inputT, axisInfoNoT, outputType );
 			runner.run( params );
 
@@ -102,8 +111,14 @@ public class OmniposeRunnerWrapper
 		if ( labelsSlices.isEmpty() )
 			return null; // Canceled before any time point completed.
 
+		// The stacked output has the time axis last. Restore the axis order.
+		final RandomAccessibleInterval< R > labelsStacked = Views.stack( labelsSlices );
+		final RandomAccessibleInterval< R > labels = axisInfoLabels.t() == labelsStacked.numDimensions() - 1
+				? labelsStacked
+				: Views.permute( labelsStacked, labelsStacked.numDimensions() - 1, axisInfoLabels.t() );
+
 		return new OmniposeOutput<>(
-				Views.stack( labelsSlices ),
+				labels,
 				axisInfoLabels,
 				params.computeFlows ? Views.stack( flowsSlices ) : null,
 				params.computeFlows ? axisInfoFlows : null,

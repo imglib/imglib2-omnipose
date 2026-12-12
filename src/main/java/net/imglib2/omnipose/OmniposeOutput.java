@@ -38,6 +38,11 @@ public class OmniposeOutput< T extends IntegerType< T > & NativeType< T > >
 	/**
 	 * The axes of the flows output. Can be null if the flows were not returned
 	 * by Omnipose.
+	 * <p>
+	 * Note that the flows always come in the XYCT axis order (XYC for a single
+	 * time point), which is the order Omnipose uses for its own outputs,
+	 * regardless of the axis order of the input image. The flows are not
+	 * permuted back to the input order the way the labels are.
 	 */
 	public final AxisInfo axesFlows;
 
