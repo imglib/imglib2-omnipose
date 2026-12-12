@@ -119,9 +119,9 @@ public class OmniposeParameters
 
 		// Input shape
 		final AxisInfo axisInfoPython = axisInfo.toPython();
-		inputs.put( "t_axis", axisInfoPython.T() < 0 ? null : axisInfoPython.T() );
-		inputs.put( "z_axis", axisInfoPython.Z() < 0 ? null : axisInfoPython.Z() );
-		inputs.put( "channel_axis", axisInfoPython.C() < 0 ? null : axisInfoPython.C() );
+		inputs.put( "t_axis", axisInfoPython.t() < 0 ? null : axisInfoPython.t() );
+		inputs.put( "z_axis", axisInfoPython.z() < 0 ? null : axisInfoPython.z() );
+		inputs.put( "channel_axis", axisInfoPython.c() < 0 ? null : axisInfoPython.c() );
 
 		// Other params.
 		inputs.put( "use_3D", do3D );
