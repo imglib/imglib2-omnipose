@@ -241,8 +241,15 @@ result = run_omnipose(
 )
 end_time = time.time()
 
-# Massage outputs
+# Massage outputs. Omnipose's eval prepends a batch dim for 2D inputs, but
+# not when a z axis is present. So match the returned shape to the expected
+# one: the input shape without its channel axis. Drop the leading dim only
+# when the result has exactly one dim more and it is a singleton, so that
+# genuine singleton axes (a single z slice, a single channel) survive.
+expected_ndim = input_image.ndim - (1 if channel_axis is not None else 0)
 masks = result.masks
+if masks.ndim == expected_ndim + 1 and masks.shape[0] == 1:
+    masks = masks[0]
 n_objects = int(np.max(masks)) if masks.size else 0
 
 if compute_flows:
@@ -253,12 +260,14 @@ if compute_flows:
 
 if appose_mode:
     # Return the outputs. With the Appose chunky branch, numpy arrays are
-    # sent back as managed shared-memory NDArrays. The eval prepends a
-    # singleton batch dim to the results, which we squeeze so that the
-    # returned shapes match the input shapes.
-    task.outputs["labels"] = np.squeeze(masks).astype(label_dtype)
+    # sent back as managed shared-memory NDArrays. Same shape-matching rule
+    # as for the masks above: the flows carry one extra channel dim, and we
+    # drop a leading singleton only when the shape has one dim too many.
+    task.outputs["labels"] = masks.astype(label_dtype)
     if compute_flows:
-        task.outputs["flows"] = np.squeeze(flows)
+        if flows.ndim == expected_ndim + 2 and flows.shape[0] == 1:
+            flows = flows[0]
+        task.outputs["flows"] = flows
     # Let the calling process report the object count in its final message.
     task.outputs["n_objects"] = n_objects
 else:
