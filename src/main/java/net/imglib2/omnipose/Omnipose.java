@@ -3,6 +3,8 @@ package net.imglib2.omnipose;
 import java.io.IOException;
 import java.util.function.Consumer;
 
+import javax.swing.ImageIcon;
+
 import org.apposed.appose.BuildException;
 import org.apposed.appose.BuildListener;
 import org.apposed.appose.TaskEvent;
@@ -104,7 +106,7 @@ public class Omnipose
 			final BuildListener buildListener,
 			final Consumer< TaskEvent > listener ) throws BuildException, IOException, InterruptedException, TaskException
 	{
-		if ( axisInfo.X() != 0 || axisInfo.Y() != 1 )
+		if ( axisInfo.x() != 0 || axisInfo.y() != 1 )
 			throw new IllegalArgumentException( "X and Y axes must be at positions 0 and 1 respectively." );
 
 		// Do we have a 5D image? If yes we process time-point by time-point.
@@ -127,6 +129,16 @@ public class Omnipose
 				return runner.getOutput();
 			}
 		}
+	}
+
+	public static final ImageIcon omniposeLogo()
+	{
+		return new ImageIcon( Omnipose.class.getResource( "/images/omniposelogo.png" ) );
+	}
+
+	public static final ImageIcon omniposeLogo64()
+	{
+		return new ImageIcon( Omnipose.class.getResource( "/images/omniposelogo-64x.png" ) );
 	}
 
 	private Omnipose()
