@@ -73,9 +73,9 @@ public class OmniposeRunnerWrapper
 		// Canonicalize the input so that the time axis is last.
 		final int nDims = input.numDimensions();
 		final boolean permuted = axisInfo.t() != nDims - 1;
-		final RandomAccessibleInterval< T > inputCanon = permuted
+		final RandomAccessibleInterval< T > inputCanon = Views.zeroMin( permuted
 				? Views.permute( input, axisInfo.t(), nDims - 1 )
-				: input;
+				: input );
 		final AxisInfo axisInfoCanon = permuted
 				? axisInfo.permute( axisInfo.t(), nDims - 1 )
 				: axisInfo;
