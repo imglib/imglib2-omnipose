@@ -202,7 +202,7 @@ public class OmniposeRunner implements AutoCloseable
 	 *             if the worker needs to be started and fails.
 	 * @throws InterruptedException
 	 *             if the thread is interrupted while waiting for the task.
-	 * @throws RuntimeException
+	 * @throws TaskException
 	 *             if the Python task fails.
 	 */
 	public void run( final OmniposeParameters params ) throws BuildException, InterruptedException, TaskException
@@ -229,7 +229,8 @@ public class OmniposeRunner implements AutoCloseable
 			task.waitFor();
 
 			if ( task.status != TaskStatus.COMPLETE )
-				throw new RuntimeException( "Python script failed with error: " + task.error );
+				throw new TaskException( "Python task did not complete successfully: " + task.status
+						+ ( task.error == null ? "" : ": " + task.error ), task );
 
 			this.lastTask = task;
 			processed = true;
@@ -292,7 +293,7 @@ public class OmniposeRunner implements AutoCloseable
 	 * current operating system and CUDA availability. Runners of this JVM share
 	 * the underlying environment, which is built on first use, and the worker
 	 * process: it is started on first use and released when it has had no
-	 * borrower for {@value #IDLE_TIMEOUT_MINUTES} minutes.
+	 * borrower for a few minutes.
 	 *
 	 * @param taskListener
 	 *            the listener receiving the events of each task run by this
