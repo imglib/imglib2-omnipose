@@ -95,14 +95,15 @@ public class OmniposeParameters
 	}
 
 	/**
-	 * Creates a parameters map suitable for passing to Appose, using the
-	 * specified image as input, and the parameter values stored in this object.
+	 * Creates a parameters map suitable for passing to Appose, with the
+	 * parameter values stored in this object.
 	 * <p>
-	 * Important: the ShmImg for the input, output labels and output flows are
-	 * passed to the output map elsewhere.
+	 * Important: the input image NDArray, and the requested output dtype, are
+	 * added to the map elsewhere.
 	 *
-	 * @param input
-	 *            the input image.
+	 * @param axisInfo
+	 *            the AxisInfo of the input image, used to derive the axis
+	 *            indices that Omnipose expects.
 	 * @return a new map.
 	 */
 	public Map< String, Object > toApposeMap( final AxisInfo axisInfo )
