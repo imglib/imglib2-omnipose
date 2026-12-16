@@ -7,7 +7,7 @@ import org.apposed.appose.TaskException;
 
 import ij.IJ;
 import ij.ImagePlus;
-import net.imglib2.appose.util.AxisInfo;
+import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.img.Img;
 import net.imglib2.img.array.ArrayImgs;
 import net.imglib2.img.display.imagej.ImageJFunctions;

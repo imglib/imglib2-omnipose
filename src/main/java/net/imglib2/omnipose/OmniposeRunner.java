@@ -25,7 +25,7 @@ import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.appose.DTypes;
 import net.imglib2.appose.NDArrays;
 import net.imglib2.appose.ShmImg;
-import net.imglib2.appose.util.AxisInfo;
+import net.imglib2.omnipose.util.AxisInfo;
 import net.imglib2.img.array.ArrayImg;
 import net.imglib2.img.array.ArrayImgFactory;
 import net.imglib2.type.NativeType;
@@ -49,12 +49,11 @@ import net.imglib2.util.Intervals;
  * for a few minutes.
  * <p>
  * The input image is copied to a {@link ShmImg} buffer (or used as is if it is
- * already one), which is passed directly in the Appose task inputs; the
- * imglib2-appose {@code ImgLib2Codec} sends it as an NDArray without extra
- * copies. The Python worker returns its outputs as named shared-memory
- * NDArrays; {@link #getOutput} copies their pixels into plain images and
- * frees the shared-memory blocks right after. Only the input buffer, which
- * this runner reuses across runs, stays in shared memory.
+ * already one), whose underlying NDArray is passed directly in the Appose task
+ * inputs, without extra copies. The Python worker returns its outputs as named
+ * shared-memory NDArrays; {@link #getOutput} copies their pixels into plain
+ * images and frees the shared-memory blocks right after. Only the input
+ * buffer, which this runner reuses across runs, stays in shared memory.
  */
 public class OmniposeRunner implements AutoCloseable
 {
@@ -222,8 +221,9 @@ public class OmniposeRunner implements AutoCloseable
 
 		// Everything Omnipose but images.
 		final Map< String, Object > map = new LinkedHashMap<>( params.toApposeMap( axisInfo ) );
-		// The input image, and the requested labels pixel type.
-		map.put( INPUT, inputImg );
+		// The input image as its NDArray (shared in place), and the requested
+		// labels pixel type.
+		map.put( INPUT, inputImg.ndArray() );
 		map.put( "output_dtype", labelDType );
 
 		// Serialize runs on this worker, so that the model state stays
