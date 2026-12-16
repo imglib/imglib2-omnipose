@@ -1,7 +1,9 @@
 package net.imglib2.omnipose;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -82,8 +84,53 @@ public class SharedWorkerPool
 	/** Shared environments, keyed by their logical name. */
 	private final Map< String, LazyEnvironment > environments = new ConcurrentHashMap<>();
 
+	/**
+	 * Fan-out build listeners, one per environment. The released
+	 * {@link LazyEnvironment} cannot remove a build listener once registered,
+	 * so the pool registers a single fan-out listener per environment, and
+	 * registers and unregisters the individual borrowers' listeners in it.
+	 */
+	private final Map< String, BuildFanout > buildFanouts = new ConcurrentHashMap<>();
+
 	/** Shared workers, keyed by their logical name. */
 	private final Map< String, SharedWorker > workers = new ConcurrentHashMap<>();
+
+	/** Forwards build events to a dynamic set of listeners. */
+	private static final class BuildFanout implements BuildListener
+	{
+
+		final List< BuildListener > listeners = new CopyOnWriteArrayList<>();
+
+		@Override
+		public void buildStarted( final String envName )
+		{
+			listeners.forEach( l -> l.buildStarted( envName ) );
+		}
+
+		@Override
+		public void buildProgress( final String envName, final String title, final long current, final long maximum )
+		{
+			listeners.forEach( l -> l.buildProgress( envName, title, current, maximum ) );
+		}
+
+		@Override
+		public void buildOutput( final String envName, final String text )
+		{
+			listeners.forEach( l -> l.buildOutput( envName, text ) );
+		}
+
+		@Override
+		public void buildError( final String envName, final String text )
+		{
+			listeners.forEach( l -> l.buildError( envName, text ) );
+		}
+
+		@Override
+		public void buildFinished( final String envName, final Throwable error )
+		{
+			listeners.forEach( l -> l.buildFinished( envName, error ) );
+		}
+	}
 
 	private SharedWorkerPool( final long idleTimeoutMinutes )
 	{
@@ -119,16 +166,23 @@ public class SharedWorkerPool
 	 * Borrows the worker registered under the given name, creating it with the
 	 * given launcher if this is the first use. Any pending idle release of the
 	 * worker is canceled, and its refcount is incremented. The given build
-	 * listener (may be null) is registered on the environment, so that it
-	 * receives the events of a build this borrow may trigger; it is
-	 * unregistered again by {@link Lease#close}.
+	 * listener (may be null) is registered on the environment via a fan-out
+	 * listener, so that it receives the events of a build this borrow may
+	 * trigger; it is unregistered again by {@link Lease#close}.
 	 */
 	public Lease borrow( final String name, final LazyEnvironment environment, final Function< Environment, Service > launcher, final BuildListener buildListener )
 	{
 		synchronized ( workers )
 		{
 			if ( buildListener != null )
-				environment.addBuildListener( buildListener );
+			{
+				final BuildFanout fanout = buildFanouts.computeIfAbsent( name, k -> {
+					final BuildFanout f = new BuildFanout();
+					environment.addBuildListener( f );
+					return f;
+				} );
+				fanout.listeners.add( buildListener );
+			}
 			final SharedWorker shared = workers.computeIfAbsent( name, k -> new SharedWorker( new ResidentWorker( environment, launcher ) ) );
 			if ( shared.idleTask != null )
 			{
@@ -151,9 +205,9 @@ public class SharedWorkerPool
 	{
 		if ( buildListener != null )
 		{
-			final LazyEnvironment environment = environments.get( name );
-			if ( environment != null )
-				environment.removeBuildListener( buildListener );
+			final BuildFanout fanout = buildFanouts.get( name );
+			if ( fanout != null )
+				fanout.listeners.remove( buildListener );
 		}
 		synchronized ( workers )
 		{
