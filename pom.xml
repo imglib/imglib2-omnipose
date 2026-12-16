@@ -11,7 +11,7 @@
 
 	<groupId>net.imglib2</groupId>
 	<artifactId>imglib2-omnipose</artifactId>
-	<version>0.1.1-SNAPSHOT</version>
+	<version>0.2.0</version>
 
 	<name>ImgLib2 Omnipose</name>
 	<description>Running Omnipose from Java with Appose, using ImgLib2 data structure.</description>
@@ -67,7 +67,7 @@
 	<scm>
 		<connection>scm:git:https://github.com/imglib/imglib2-omnipose</connection>
 		<developerConnection>scm:git:git@github.com:imglib/imglib2-omnipose</developerConnection>
-		<tag>HEAD</tag>
+		<tag>imglib2-omnipose-0.2.0</tag>
 		<url>https://github.com/imglib/imglib2-omnipose</url>
 	</scm>
 	<issueManagement>
