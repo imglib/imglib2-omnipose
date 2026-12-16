@@ -171,9 +171,10 @@ public class BasicUsage
 				runner.run( params );
 				System.out.println( String.format( "Omnipose run time: %.2f seconds", ( System.currentTimeMillis() - startTime ) / 1000. ) );
 
-				// Retrieve the output: zero copy. It is a view of managed
-				// shared memory; it stays valid while referenced, even after
-				// the runner is closed below.
+				// Retrieve the output: the pixels are copied out of the
+				// shared-memory block the Python worker returned, which is
+				// freed right after. The returned image is a plain image,
+				// valid indefinitely.
 				startTime = System.currentTimeMillis();
 				final OmniposeOutput< UnsignedShortType > output = runner.getOutput();
 				outputImages.add( output.labels );
@@ -185,8 +186,9 @@ public class BasicUsage
 		System.out.println( String.format( "Closing shared resources time: %.2f seconds", ( System.currentTimeMillis() - startTime ) / 1000. ) );
 
 		// At this point the runner is closed and its worker released. The
-		// output images are views of managed shared memory: they remain valid
-		// while they are referenced, and are freed once they are not.
+		// output images are plain images: they were copied out of the
+		// shared-memory blocks the Python worker returned, and remain valid
+		// indefinitely.
 	}
 
 }

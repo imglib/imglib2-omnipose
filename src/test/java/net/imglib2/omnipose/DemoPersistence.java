@@ -93,8 +93,8 @@ public class DemoPersistence
 			System.out.println( "------------------------------------" );
 			runner.setInput( img1, inputAxes, outputType );
 			runner.run( params2 );
-			// Can I read it? Yes: the output is a zero-copy view of managed
-			// shared memory, typed as requested.
+			// Can I read it? Yes: the output is a plain image copied out of
+			// the shared-memory block the worker returned, typed as requested.
 			final OmniposeOutput< UnsignedLongType > out1 = runner.getOutput();
 			System.out.println( "Output labels dimensions: " + Intervals.toString( out1.labels ) );
 
