@@ -1,6 +1,7 @@
 # These imports are required for Appose calls to work on Windows platforms.
 import os
 import time
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
