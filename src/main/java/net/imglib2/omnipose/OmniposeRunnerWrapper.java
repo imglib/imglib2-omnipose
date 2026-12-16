@@ -23,9 +23,9 @@ import net.imglib2.view.Views;
  * This exists because normally we cannot send a XYZT or XYCZT image to Python.
  * Each time-point is sent to Omnipose as a separate task, and the results are
  * stacked back in a single image: {@link Views#stack} over the per-time-point
- * outputs. No pixel data is copied: the output of this method is a view over
- * the managed shared-memory regions returned by the tasks, which stay valid
- * while the returned {@link OmniposeOutput} is referenced.
+ * outputs. The per-time-point outputs are copied out of their shared-memory
+ * blocks by the runner, so the returned images are plain images, valid
+ * indefinitely.
  * <p>
  * Warning: Since {@link Views#stack} always stacks the time axis last, the
  * input is first permuted into a canonical view with the time axis last. This

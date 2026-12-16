@@ -3,9 +3,7 @@ package net.imglib2.omnipose;
 import java.io.IOException;
 
 import org.apposed.appose.BuildException;
-import org.apposed.appose.BuildListener;
 import org.apposed.appose.TaskException;
-import org.apposed.appose.util.TaskListeners;
 
 import ij.IJ;
 import ij.ImagePlus;
@@ -51,7 +49,7 @@ public class DemoPersistence
 
 		try (
 				final OmniposeRunner runner = OmniposeRunner.create(
-						BuildListener.STD,
+						BuildListeners.STD,
 						TaskListeners.STD,
 						params1.torchVersion );)
 		{

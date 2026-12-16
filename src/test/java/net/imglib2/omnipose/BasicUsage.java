@@ -6,10 +6,8 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import org.apposed.appose.BuildException;
-import org.apposed.appose.BuildListener;
 import org.apposed.appose.TaskEvent;
 import org.apposed.appose.TaskException;
-import org.apposed.appose.util.TaskListeners;
 
 import ij.IJ;
 import ij.ImageJ;
@@ -62,7 +60,7 @@ public class BasicUsage
 				inputAxes,
 				new UnsignedIntType(),
 				params,
-				BuildListener.STD,
+				BuildListeners.STD,
 				listener );
 
 		@SuppressWarnings( "unused" )
@@ -103,7 +101,7 @@ public class BasicUsage
 				.torchVersion( "cpu" )
 				.build();
 
-		final OmniposeOutput< UnsignedShortType > output = Omnipose.omnipose( input, inputAxes, params, BuildListener.STD, listener );
+		final OmniposeOutput< UnsignedShortType > output = Omnipose.omnipose( input, inputAxes, params, BuildListeners.STD, listener );
 
 		final RandomAccessibleInterval< UnsignedShortType > labels = output.labels;
 		final RandomAccessibleInterval< UnsignedByteType > flows = output.flows;
@@ -145,7 +143,7 @@ public class BasicUsage
 		// images are and the Omnipose runner are properly closed and cleaned up
 		// after use.
 
-		final OmniposeRunner runner = OmniposeRunner.create( BuildListener.STD, TaskListeners.VOID, params.torchVersion );
+		final OmniposeRunner runner = OmniposeRunner.create( BuildListeners.STD, TaskListeners.VOID, params.torchVersion );
 
 		try (runner)
 		{

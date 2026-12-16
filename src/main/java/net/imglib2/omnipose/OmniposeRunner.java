@@ -23,8 +23,11 @@ import org.apposed.appose.TaskException;
 import net.imglib2.Dimensions;
 import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.appose.DTypes;
+import net.imglib2.appose.NDArrays;
 import net.imglib2.appose.ShmImg;
 import net.imglib2.appose.util.AxisInfo;
+import net.imglib2.img.array.ArrayImg;
+import net.imglib2.img.array.ArrayImgFactory;
 import net.imglib2.type.NativeType;
 import net.imglib2.type.numeric.IntegerType;
 import net.imglib2.type.numeric.RealType;
@@ -48,8 +51,10 @@ import net.imglib2.util.Intervals;
  * The input image is copied to a {@link ShmImg} buffer (or used as is if it is
  * already one), which is passed directly in the Appose task inputs; the
  * imglib2-appose {@code ImgLib2Codec} sends it as an NDArray without extra
- * copies. The Python worker returns its outputs as managed shared-memory
- * NDArrays, which this class wraps in {@link ShmImg}.
+ * copies. The Python worker returns its outputs as named shared-memory
+ * NDArrays; {@link #getOutput} copies their pixels into plain images and
+ * frees the shared-memory blocks right after. Only the input buffer, which
+ * this runner reuses across runs, stays in shared memory.
  */
 public class OmniposeRunner implements AutoCloseable
 {
@@ -271,16 +276,20 @@ public class OmniposeRunner implements AutoCloseable
 	 * Returns an {@link OmniposeOutput} with the labels and, if computed, the
 	 * flows.
 	 * <p>
-	 * The returned images wrap the managed shared-memory arrays returned by the
-	 * Python task: no pixel data is copied. They remain valid as long as they
-	 * are referenced, and the pixel type of the labels is the one specified in
+	 * The pixel data is copied out of the shared-memory blocks returned by the
+	 * Python task, which are freed right after: the returned images are plain
+	 * images, valid indefinitely. The pixel type of the labels is the one
+	 * specified in
 	 * {@link #setInput(RandomAccessibleInterval, AxisInfo, IntegerType)}.
+	 * <p>
+	 * This method must be called only once per {@link #run}: the shared-memory
+	 * blocks holding the task outputs do not survive it.
 	 */
 	public < R extends IntegerType< R > & NativeType< R > > OmniposeOutput< R > getOutput()
 	{
 		requireProcessed();
-		final RandomAccessibleInterval< R > outputLabels = zeroCopy( LABELS );
-		final RandomAccessibleInterval< UnsignedByteType > outputFlows = hasOutput( FLOWS ) ? zeroCopy( FLOWS ) : null;
+		final RandomAccessibleInterval< R > outputLabels = copyOut( LABELS );
+		final RandomAccessibleInterval< UnsignedByteType > outputFlows = hasOutput( FLOWS ) ? copyOut( FLOWS ) : null;
 
 		final AxisInfo axesLabels = axisInfo.removeChannelDim();
 		final AxisInfo axesFlows = outputFlows == null
@@ -335,24 +344,34 @@ public class OmniposeRunner implements AutoCloseable
 		return lastTask.outputs.get( name ) != null;
 	}
 
-	private ShmImg< ? > outputShm( final String name )
+	/**
+	 * Copies the pixels of the named task output into a fresh plain image, then
+	 * frees the shared-memory block that holds them. The block was created by
+	 * the Python worker, and we are its last user.
+	 */
+	@SuppressWarnings( "unchecked" )
+	private < R extends NativeType< R > > RandomAccessibleInterval< R > copyOut( final String name )
 	{
 		final Object output = lastTask.outputs.get( name );
 		if ( !( output instanceof NDArray ) )
 			throw new IllegalStateException( "The task did not return '" + name + "' as an image." );
-		return new ShmImg<>( ( NDArray ) output );
-	}
-
-	@SuppressWarnings( "unchecked" )
-	private < R extends NativeType< R > > RandomAccessibleInterval< R > zeroCopy( final String name )
-	{
-		return ( RandomAccessibleInterval< R > ) outputShm( name );
+		final NDArray nda = ( NDArray ) output;
+		final ArrayImg< R, ? > source = ( ArrayImg< R, ? > ) NDArrays.asArrayImg( nda );
+		final ArrayImg< R, ? > copy = new ArrayImgFactory<>( source.randomAccess().get() )
+				.create( Intervals.dimensionsAsLongArray( source ) );
+		ImgUtil.copy( source, copy );
+		// The block is not used anymore: unlink it so the shared memory is
+		// reclaimed even if the worker keeps a reference to it.
+		nda.shm().unlinkOnClose( true );
+		nda.close();
+		return copy;
 	}
 
 	/**
 	 * Returns an existing shared-memory buffer if its pixel type and dimensions
 	 * match the input, copying the input into it; otherwise a new one with the
-	 * input copied in.
+	 * input copied in. The buffer is owned by this runner: it is unlinked from
+	 * shared memory when closed.
 	 */
 	@SuppressWarnings( "unchecked" )
 	private static < T extends NativeType< T > > ShmImg< T > ensureShm( final ShmImg< ? > existing, final RandomAccessibleInterval< T > input )
@@ -368,7 +387,11 @@ public class OmniposeRunner implements AutoCloseable
 
 		if ( existing != null )
 			existing.close();
-		return ShmImg.copyOf( input );
+		final ShmImg< T > shm = ShmImg.copyOf( input );
+		// We own this block: closing it must reclaim the shared memory, even
+		// though the worker process may still keep a mapping to it.
+		shm.ndArray().shm().unlinkOnClose( true );
+		return shm;
 	}
 
 	private void requireProcessed()
@@ -431,10 +454,12 @@ public class OmniposeRunner implements AutoCloseable
 	}
 
 	/**
-	 * Releases the borrow of the worker process. The environment stays built,
-	 * and will be reused by other runners of this JVM; the worker process
-	 * stays alive until its refcount reaches zero and it has been idle for a
-	 * few minutes, then it is released.
+	 * Releases the borrow of the worker process, and closes the input buffer
+	 * this runner allocated, if any (which unlinks it from shared memory; the
+	 * worker process may keep a stale mapping to it, which is harmless). The
+	 * environment stays built, and will be reused by other runners of this
+	 * JVM; the worker process stays alive until its refcount reaches zero and
+	 * it has been idle for a few minutes, then it is released.
 	 */
 	@Override
 	public void close()
