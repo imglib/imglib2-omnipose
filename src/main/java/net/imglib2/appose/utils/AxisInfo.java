@@ -30,7 +30,7 @@
  * OF THE POSSIBILITY OF SUCH DAMAGE.
  * #L%
  */
-package net.imglib2.omnipose.util;
+package net.imglib2.appose.utils;
 
 import net.imglib2.Dimensions;
 

@@ -57,7 +57,7 @@ import net.imglib2.RandomAccessibleInterval;
 import net.imglib2.appose.DTypes;
 import net.imglib2.appose.NDArrays;
 import net.imglib2.appose.ShmImg;
-import net.imglib2.omnipose.util.AxisInfo;
+import net.imglib2.appose.utils.AxisInfo;
 import net.imglib2.img.array.ArrayImg;
 import net.imglib2.img.array.ArrayImgFactory;
 import net.imglib2.type.NativeType;

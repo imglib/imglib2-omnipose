@@ -37,7 +37,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import net.imglib2.omnipose.util.AxisInfo;
+import net.imglib2.appose.utils.AxisInfo;
 
 public class OmniposeParameters
 {
