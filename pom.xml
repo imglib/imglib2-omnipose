@@ -89,21 +89,14 @@
 		<scijava.jvm.version>21</scijava.jvm.version>
 		<scijava.jvm.build.version>[21,)</scijava.jvm.build.version>
 
-		<appose.version>0.13.0</appose.version>
-		<imglib2-appose.version>0.9.0</imglib2-appose.version>
+		<!-- Will bring appose 0.13.0 and imglib2-appose 0.9.0 -->
+		<imglib2-appose-utils.version>0.2.0</imglib2-appose-utils.version>
 
 		<!-- NB: Deploy releases to the SciJava Maven repository. -->
 		<releaseProfiles>sign,deploy-to-scijava</releaseProfiles>
 	</properties>
 
 	<dependencies>
-
-		<!-- Appose dependencies -->
-		<dependency>
-			<groupId>org.apposed</groupId>
-			<artifactId>appose</artifactId>
-			<version>${appose.version}</version>
-		</dependency>
 
 		<!-- ImgLib2 dependencies -->
 		<dependency>
@@ -112,8 +105,8 @@
 		</dependency>
 		<dependency>
 			<groupId>net.imglib2</groupId>
-			<artifactId>imglib2-appose</artifactId>
-			<version>${imglib2-appose.version}</version>
+			<artifactId>imglib2-appose-utils</artifactId>
+			<version>${imglib2-appose-utils.version}</version>
 		</dependency>
 
 		<!-- Other dependencies -->
